@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -299,6 +300,16 @@ class _FriendsScreenState extends State<FriendsScreen> {
     context.toast(r);
   }
 
+  Future<void> _copyInviteCode() async {
+    final code = context.store.friendCode;
+    if (code == null) {
+      context.toast('Код ещё загружается — попробуйте чуть позже');
+      return;
+    }
+    await Clipboard.setData(ClipboardData(text: 'Привет! приглашаю тебя вместе пользоватся Remember!\nмой код друга: $code'));
+    if (mounted) context.toast('Приглашение с кодом скопировано');
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = context.store;
@@ -307,9 +318,33 @@ class _FriendsScreenState extends State<FriendsScreen> {
       children: [
         SoftCard(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              const SmartIcon(Icons.group_add_rounded, RC.primary),
+              const SizedBox(width: 12),
+              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('Ваш код друга', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: context.ink)),
+                Text('Поделитесь им, чтобы вас нашли в Remember!', style: TextStyle(color: context.muted, fontSize: 13, fontWeight: FontWeight.w600)),
+              ])),
+            ]),
+            const SizedBox(height: 14),
+            Row(children: [
+              Expanded(child: Container(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                decoration: BoxDecoration(color: RC.primary.withValues(alpha: 0.08), borderRadius: BorderRadius.circular(16)),
+                child: Center(child: Text(context.store.friendCode ?? '·····', style: const TextStyle(fontSize: 26, letterSpacing: 7, fontWeight: FontWeight.w800, color: RC.primary))),
+              )),
+              const SizedBox(width: 10),
+              FilledButton.tonalIcon(onPressed: context.store.friendCode == null ? null : _copyInviteCode,
+                icon: const Icon(Icons.share_rounded), label: const Text('Поделиться')),
+            ]),
+          ]),
+        ),
+        const SizedBox(height: 12),
+        SoftCard(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text('Добавить друга', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: context.ink)),
             const SizedBox(height: 4),
-            Text('Введите никнейм — мы отправим заявку. Когда друг её примет, вы сможете вести общие списки.',
+            Text('Введите никнейм или пятизначный код друга. Когда друг примет заявку, вы сможете вести общие списки.',
                 style: TextStyle(color: context.muted, fontSize: 13, fontWeight: FontWeight.w600)),
             const SizedBox(height: 12),
             Row(children: [
@@ -319,7 +354,7 @@ class _FriendsScreenState extends State<FriendsScreen> {
                   autocorrect: false,
                   onChanged: _onType,
                   onSubmitted: (_) => _send(),
-                  decoration: const InputDecoration(hintText: 'никнейм', prefixIcon: Icon(Icons.alternate_email_rounded)),
+                  decoration: const InputDecoration(hintText: 'никнейм или код из 5 цифр', prefixIcon: Icon(Icons.alternate_email_rounded)),
                 ),
               ),
               const SizedBox(width: 10),

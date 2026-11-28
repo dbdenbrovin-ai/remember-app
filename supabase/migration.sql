@@ -336,6 +336,99 @@ begin
 end $$;
 
 notify pgrst, 'reload schema';
+
+-- =====================================================================
+-- v1.4 — пятизначные коды приглашения в друзья
+-- =====================================================================
+-- Отдельная таблица не раскрывает коды через обычный поиск профилей.
+create table if not exists public.friend_invite_codes (
+  user_id uuid primary key references public.profiles(id) on delete cascade,
+  code text not null unique check (code ~ '^[0-9]{5}$'),
+  created_at timestamptz not null default now()
+);
+alter table public.friend_invite_codes enable row level security;
+drop policy if exists friend_invite_codes_select_own on public.friend_invite_codes;
+create policy friend_invite_codes_select_own on public.friend_invite_codes
+  for select to authenticated using ((select auth.uid()) = user_id);
+revoke all on public.friend_invite_codes from anon, authenticated;
+grant select on public.friend_invite_codes to authenticated;
+
+create or replace function public.assign_friend_invite_code() returns trigger
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare candidate text; inserted integer;
+begin
+  loop
+    candidate := lpad(floor(random() * 100000)::integer::text, 5, '0');
+    insert into public.friend_invite_codes(user_id, code)
+      values (new.id, candidate) on conflict do nothing;
+    get diagnostics inserted = row_count;
+    exit when inserted = 1;
+  end loop;
+  return new;
+end $$;
+revoke execute on function public.assign_friend_invite_code() from public, anon, authenticated;
+drop trigger if exists profiles_assign_friend_invite_code on public.profiles;
+create trigger profiles_assign_friend_invite_code after insert on public.profiles
+  for each row execute function public.assign_friend_invite_code();
+
+-- Выдать уникальный код уже зарегистрированным пользователям.
+do $$
+declare p record; candidate text; inserted integer;
+begin
+  for p in select id from public.profiles loop
+    loop
+      candidate := lpad(floor(random() * 100000)::integer::text, 5, '0');
+      insert into public.friend_invite_codes(user_id, code)
+        values (p.id, candidate) on conflict do nothing;
+      get diagnostics inserted = row_count;
+      exit when inserted = 1 or exists (select 1 from public.friend_invite_codes where user_id = p.id);
+    end loop;
+  end loop;
+end $$;
+
+-- Создать заявку по коду. Ввод ограничен 30 попытками в час на пользователя.
+create table if not exists public.friend_invite_code_attempts (
+  user_id uuid not null references auth.users(id) on delete cascade,
+  attempted_at timestamptz not null default now()
+);
+create index if not exists friend_invite_code_attempts_user_time_idx
+  on public.friend_invite_code_attempts(user_id, attempted_at desc);
+alter table public.friend_invite_code_attempts enable row level security;
+revoke all on public.friend_invite_code_attempts from public, anon, authenticated;
+
+create or replace function public.send_friend_request_by_code(p_code text) returns text
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare me uuid := auth.uid(); target uuid; rev uuid; attempts integer;
+begin
+  if me is null then raise exception 'not_authenticated'; end if;
+  if p_code !~ '^[0-9]{5}$' then raise exception 'invalid_friend_code'; end if;
+  perform pg_advisory_xact_lock(hashtextextended(me::text, 0));
+  delete from public.friend_invite_code_attempts
+    where user_id = me and attempted_at < now() - interval '1 day';
+  select count(*) into attempts from public.friend_invite_code_attempts
+    where user_id = me and attempted_at > now() - interval '1 hour';
+  if attempts >= 30 then raise exception 'friend_code_rate_limited'; end if;
+  insert into public.friend_invite_code_attempts(user_id) values (me);
+  select user_id into target from public.friend_invite_codes where code = p_code;
+  if target is null then raise exception 'friend_code_not_found'; end if;
+  if target = me then raise exception 'cannot_add_self'; end if;
+  if public.are_friends(me, target) then return 'already_friends'; end if;
+  select id into rev from public.friend_requests
+    where from_id = target and to_id = me and status = 'pending';
+  if rev is not null then
+    perform public.respond_friend_request(rev, true);
+    return 'accepted';
+  end if;
+  if exists (select 1 from public.friend_requests where from_id = me and to_id = target and status = 'pending') then
+    return 'already_sent';
+  end if;
+  insert into public.friend_requests (from_id, to_id) values (me, target);
+  return 'sent';
+end $$;
+revoke execute on function public.send_friend_request_by_code(text) from public, anon;
+grant execute on function public.send_friend_request_by_code(text) to authenticated;
+
+notify pgrst, 'reload schema';
 -- Готово.
 
 -- =====================================================================

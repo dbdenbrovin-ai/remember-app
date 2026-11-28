@@ -1,10 +1,12 @@
 # Unsigned IPA for iPhone (install via AltStore, Sideloadly, or TrollStore).
-# Actions → "iOS unsigned IPA" → Run workflow. The IPA is uploaded as an artifact.
+# On a version tag, also upload the IPA to the GitHub Release alongside Remember.apk.
 name: iOS unsigned IPA
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    tags: ['v*']
+permissions:
+  contents: write
 jobs:
   ipa:
     runs-on: macos-latest
@@ -43,3 +45,20 @@ jobs:
           name: Remember.ipa
           path: out/Remember.ipa
           if-no-files-found: error
+
+      - name: Release notes
+        if: github.event_name == 'push'
+        run: |
+          F="release-notes/${GITHUB_REF_NAME}.md"
+          if [ -f "$F" ]; then cp "$F" out/notes.md; else echo "Remember! ${GITHUB_REF_NAME}" > out/notes.md; fi
+
+      - name: Publish IPA in GitHub Release
+        if: github.event_name == 'push'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: Remember! ${{ github.ref_name }}
+          body_path: out/notes.md
+          files: out/Remember.ipa
+          make_latest: 'false'
+          fail_on_unmatched_files: true

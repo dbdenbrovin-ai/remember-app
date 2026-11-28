@@ -28,6 +28,7 @@ class AppStore extends ChangeNotifier {
   String _demoEmail = '';
 
   Profile? me;
+  String? friendCode;
   List<TodoList> lists = [];
   Map<String, List<Member>> members = {};
   List<Task> tasks = [];
@@ -340,6 +341,7 @@ class AppStore extends ChangeNotifier {
           .select('*,from:profiles!friend_requests_from_id_fkey(*),to:profiles!friend_requests_to_id_fkey(*)')
           .eq('status', 'pending')
           .order('created_at', ascending: false),
+      sb.from('friend_invite_codes').select('code').eq('user_id', id).maybeSingle(),
     ]);
     if (!identical(core, _core)) return; // пользователь вышел во время загрузки
     core.mergeRemote('lists', _rows(res[1]));
@@ -350,6 +352,7 @@ class AppStore extends ChangeNotifier {
       'members': res[2],
       'friends': res[5],
       'requests': res[6],
+      'friend_code': (res[7] as Map?)?['code'],
     };
     await core.setMeta('social', jsonEncode(_social));
     loaded = true;
@@ -373,6 +376,7 @@ class AppStore extends ChangeNotifier {
     steps = core.rows('task_steps').map(TaskStep.fromJson).toList()..sort((a, b) => a.position.compareTo(b.position));
     final m = _social['me'];
     me = m == null ? me : Profile.fromJson(Map<String, dynamic>.from(m as Map));
+    friendCode = _social['friend_code'] as String?;
     final mem = <String, List<Member>>{};
     for (final e in (_social['members'] as List?) ?? const []) {
       final x = Member.fromJson(Map<String, dynamic>.from(e as Map));
@@ -410,6 +414,9 @@ class AppStore extends ChangeNotifier {
 
   static String humanError(String m) {
     if (m.contains('user_not_found')) return 'Пользователь с таким ником не найден';
+    if (m.contains('friend_code_not_found')) return 'Пользователь с таким кодом не найден';
+    if (m.contains('friend_code_rate_limited')) return 'Слишком много попыток — попробуйте позже';
+    if (m.contains('invalid_friend_code')) return 'Код друга должен состоять из пяти цифр';
     if (m.contains('cannot_add_self')) return 'Нельзя добавить себя в друзья 🙂';
     if (m.contains('not_friends')) return 'Пригласить можно только друга';
     if (m.contains('forbidden') || m.contains('row-level security')) return 'Недостаточно прав';
@@ -700,15 +707,18 @@ class AppStore extends ChangeNotifier {
     if (demo) return 'Заявка отправлена @$nick';
     if (!online) return offlineMsg('отправить заявку в друзья');
     try {
-      final r = await sb.rpc('send_friend_request', params: {'p_nickname': nick});
+      final isCode = RegExp(r'^\d{5}$').hasMatch(nick);
+      final r = isCode
+          ? await sb.rpc('send_friend_request_by_code', params: {'p_code': nick})
+          : await sb.rpc('send_friend_request', params: {'p_nickname': nick});
       _schedule();
       switch (r as String) {
         case 'sent':
-          return 'Заявка отправлена @$nick ✉️';
+          return isCode ? 'Заявка по коду отправлена ✉️' : 'Заявка отправлена @$nick ✉️';
         case 'accepted':
-          return 'Вы теперь друзья с @$nick 🎉';
+          return isCode ? 'Вы теперь друзья 🎉' : 'Вы теперь друзья с @$nick 🎉';
         case 'already_friends':
-          return 'Вы уже друзья с @$nick';
+          return isCode ? 'Вы уже друзья' : 'Вы уже друзья с @$nick';
         case 'already_sent':
           return 'Заявка уже отправлена, ждём ответа';
       }
@@ -820,6 +830,7 @@ class AppStore extends ChangeNotifier {
   Future<List<Profile>> searchPeople(String q) async {
     final nick = q.trim().replaceFirst('@', '');
     if (nick.length < 2) return [];
+    if (RegExp(r'^\d{5}$').hasMatch(nick)) return [];
     if (demo) {
       return [...friends, ...incoming.map((r) => r.from)]
           .where((p) => p.nickname.toLowerCase().startsWith(nick.toLowerCase()))
@@ -845,6 +856,7 @@ class AppStore extends ChangeNotifier {
   void loadDemo() {
     _demoUid = 'me';
     _demoEmail = 'mih@remember.app';
+    friendCode = '12345';
     me = Profile(id: 'me', nickname: 'mih', displayName: 'Миша', avatarColor: '#5B6CF0', avatarEmoji: '🦊', verified: true);
     final anya = Profile(id: 'anya', nickname: 'anya', displayName: 'Аня', avatarColor: '#F06C9B',
         avatarUrl: const String.fromEnvironment('DEMO_AVATAR').isEmpty ? null : 'file:${const String.fromEnvironment('DEMO_AVATAR')}');
