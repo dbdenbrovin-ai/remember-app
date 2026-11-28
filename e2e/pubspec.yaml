@@ -1,0 +1,7 @@
+name: remember_e2e
+publish_to: none
+environment:
+  sdk: ^3.14.0
+dependencies:
+  supabase: any
+  http: any

@@ -1,0 +1,48 @@
+# Secrets and signing material. The app may contain the public Supabase
+# publishable key; never commit env files, the secret key, or keystores.
+.env
+.env.*
+*.env
+.supabase.env
+keys/
+*.jks
+*.keystore
+key.properties
+*.pem
+*.p12
+*.p8
+*.mobileprovision
+*.provisionprofile
+google-services.json
+GoogleService-Info.plist
+
+# Build outputs and tool caches
+build/
+dist/
+**/build/
+**/.dart_tool/
+**/.gradle/
+**/.kotlin/
+**/ephemeral/
+**/Pods/
+**/.symlinks/
+**/DerivedData/
+**/xcuserdata/
+**/local.properties
+**/Generated.xcconfig
+**/flutter_export_environment.sh
+**/.flutter-plugins
+**/.flutter-plugins-dependencies
+
+# Python, IDE, OS
+**/__pycache__/
+*.py[cod]
+.idea/
+*.iml
+*.ipr
+*.iws
+.DS_Store
+*.log
+*.swp
+.pub-cache/
+.pub/

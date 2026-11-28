@@ -1,0 +1,52 @@
+name: remember
+description: "Remember! — общие списки задач с друзьями"
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  cupertino_ui: ^1.1.7
+  flutter:
+    sdk: flutter
+  flutter_local_notifications: ^23.0.4
+  flutter_localizations:
+    sdk: flutter
+  flutter_timezone: ^5.1.1
+  intl: ^0.20.3
+  material_ui: ^1.1.0
+  shared_preferences: ^2.5.6
+  supabase_flutter: ^2.18.3
+  timezone: ^0.11.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  flutter_launcher_icons: ^0.14.4
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/images/
+  fonts:
+    - family: Nunito
+      fonts:
+        - asset: assets/fonts/Nunito-400.ttf
+        - asset: assets/fonts/Nunito-600.ttf
+          weight: 600
+        - asset: assets/fonts/Nunito-700.ttf
+          weight: 700
+        - asset: assets/fonts/Nunito-800.ttf
+          weight: 800
+
+flutter_launcher_icons:
+  android: "ic_launcher"
+  ios: true
+  image_path: "icon_src/app_icon.png"
+  adaptive_icon_background: "icon_src/adaptive_bg.png"
+  adaptive_icon_foreground: "icon_src/transparent.png"
+  remove_alpha_ios: true
+  min_sdk_android: 21
+

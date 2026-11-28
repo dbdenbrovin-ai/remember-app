@@ -1,0 +1,45 @@
+# Unsigned IPA for iPhone (install via AltStore, Sideloadly, or TrollStore).
+# Actions → "iOS unsigned IPA" → Run workflow. The IPA is uploaded as an artifact.
+name: iOS unsigned IPA
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+jobs:
+  ipa:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          # Matches app/.metadata (revision ae9b586) and pubspec sdk: ^3.14.0 / Flutter >= 3.47.
+          flutter-version: 3.50.1
+          cache: true
+
+      - name: Flutter pub get
+        working-directory: app
+        run: flutter pub get
+
+      - name: Pod install
+        working-directory: app/ios
+        run: pod install
+
+      - name: Build iOS (no codesign)
+        working-directory: app
+        run: flutter build ios --release --no-codesign
+
+      - name: Pack IPA
+        run: |
+          mkdir -p out/Payload
+          cp -R app/build/ios/iphoneos/Runner.app out/Payload/
+          cd out && zip -qry Remember.ipa Payload
+          ls -lh Remember.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Remember.ipa
+          path: out/Remember.ipa
+          if-no-files-found: error

@@ -1,0 +1,325 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../models.dart';
+import '../store.dart';
+import '../theme.dart';
+
+// ------------------------------------------------------------ scope
+class AppScope extends InheritedNotifier<AppStore> {
+  const AppScope({super.key, required AppStore store, required super.child}) : super(notifier: store);
+  static AppStore of(BuildContext c) => c.dependOnInheritedWidgetOfExactType<AppScope>()!.notifier!;
+  static AppStore read(BuildContext c) => c.getInheritedWidgetOfExactType<AppScope>()!.notifier!;
+}
+
+extension StoreCtx on BuildContext {
+  AppStore get store => AppScope.of(this);
+  AppStore get storeRead => AppScope.read(this);
+  void toast(String m) {
+    ScaffoldMessenger.of(this)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(m, style: const TextStyle(fontWeight: FontWeight.w600))));
+  }
+}
+
+final themeMode = ValueNotifier<ThemeMode>(ThemeMode.system);
+Future<void> loadThemeMode() async {
+  final p = await SharedPreferences.getInstance();
+  themeMode.value = ThemeMode.values[p.getInt('themeMode') ?? 0];
+}
+
+Future<void> saveThemeMode(ThemeMode m) async {
+  themeMode.value = m;
+  final p = await SharedPreferences.getInstance();
+  await p.setInt('themeMode', m.index);
+}
+
+// ------------------------------------------------------------ avatar
+class Avatar extends StatelessWidget {
+  const Avatar(this.p, {super.key, this.size = 40, this.ring = false});
+  final Profile? p;
+  final double size;
+  final bool ring;
+  @override
+  Widget build(BuildContext context) {
+    final c = hexColor(p?.avatarColor ?? '#5B6CF0');
+    final emoji = p?.avatarEmoji;
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
+            colors: [Color.lerp(c, Colors.white, 0.25)!, c]),
+        border: ring ? Border.all(color: context.card, width: size * 0.07) : null,
+        boxShadow: [BoxShadow(color: c.withValues(alpha: 0.25), blurRadius: size * 0.2, offset: Offset(0, size * 0.06))],
+      ),
+      alignment: Alignment.center,
+      child: emoji != null && emoji.isNotEmpty
+          ? Text(emoji, style: TextStyle(fontSize: size * 0.5))
+          : Text(p?.initials ?? '?',
+              style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: size * 0.38)),
+    );
+  }
+}
+
+class AvatarStack extends StatelessWidget {
+  const AvatarStack(this.people, {super.key, this.size = 26, this.max = 3});
+  final List<Profile> people;
+  final double size;
+  final int max;
+  @override
+  Widget build(BuildContext context) {
+    final shown = people.take(max).toList();
+    final extra = people.length - shown.length;
+    final overlap = size * 0.62;
+    final n = shown.length + (extra > 0 ? 1 : 0);
+    return SizedBox(
+      width: n == 0 ? 0 : size + overlap * (n - 1),
+      height: size,
+      child: Stack(children: [
+        for (var i = 0; i < shown.length; i++) Positioned(left: i * overlap, child: Avatar(shown[i], size: size, ring: true)),
+        if (extra > 0)
+          Positioned(
+            left: shown.length * overlap,
+            child: Container(
+              width: size,
+              height: size,
+              decoration: BoxDecoration(shape: BoxShape.circle, color: const Color(0xFFE6E8FF),
+                  border: Border.all(color: context.card, width: size * 0.07)),
+              alignment: Alignment.center,
+              child: Text('+$extra', style: TextStyle(fontSize: size * 0.36, fontWeight: FontWeight.w800, color: RC.primary)),
+            ),
+          ),
+      ]),
+    );
+  }
+}
+
+// ------------------------------------------------------------ list icon
+class ListIcon extends StatelessWidget {
+  const ListIcon({super.key, required this.emoji, required this.color, this.size = 44});
+  final String? emoji;
+  final Color color;
+  final double size;
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(size * 0.32),
+        gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [
+          Color.lerp(Colors.white, color, context.isDark ? 0.45 : 0.22)!,
+          Color.lerp(Colors.white, color, context.isDark ? 0.6 : 0.36)!,
+        ]),
+      ),
+      alignment: Alignment.center,
+      child: Text(emoji ?? '📋', style: TextStyle(fontSize: size * 0.48)),
+    );
+  }
+}
+
+class SmartIcon extends StatelessWidget {
+  const SmartIcon(this.icon, this.color, {super.key, this.size = 44});
+  final IconData icon;
+  final Color color;
+  final double size;
+  @override
+  Widget build(BuildContext context) => Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(borderRadius: BorderRadius.circular(size * 0.32),
+            color: color.withValues(alpha: context.isDark ? 0.25 : 0.14)),
+        alignment: Alignment.center,
+        child: Icon(icon, color: color, size: size * 0.52),
+      );
+}
+
+// ------------------------------------------------------------ check
+class RoundCheck extends StatelessWidget {
+  const RoundCheck({super.key, required this.value, required this.onTap, this.color = RC.primary, this.size = 26});
+  final bool value;
+  final VoidCallback onTap;
+  final Color color;
+  final double size;
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.all(6),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 260),
+          curve: Curves.easeOutBack,
+          width: size,
+          height: size,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            gradient: value ? LinearGradient(colors: [Color.lerp(color, Colors.white, 0.15)!, Color.lerp(color, RC.violet, 0.35)!]) : null,
+            border: value ? null : Border.all(color: color.withValues(alpha: 0.55), width: 2),
+          ),
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 200),
+            transitionBuilder: (c, a) => ScaleTransition(scale: a, child: c),
+            child: value
+                ? Icon(Icons.check_rounded, key: const ValueKey(1), size: size * 0.7, color: Colors.white)
+                : const SizedBox.shrink(key: ValueKey(0)),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ------------------------------------------------------------ buttons
+class GradientButton extends StatelessWidget {
+  const GradientButton({super.key, required this.label, required this.onPressed, this.loading = false, this.icon});
+  final String label;
+  final VoidCallback? onPressed;
+  final bool loading;
+  final IconData? icon;
+  @override
+  Widget build(BuildContext context) {
+    final enabled = onPressed != null && !loading;
+    return AnimatedOpacity(
+      duration: const Duration(milliseconds: 200),
+      opacity: enabled ? 1 : 0.6,
+      child: Container(
+        height: 56,
+        decoration: BoxDecoration(
+          gradient: RC.gradient,
+          borderRadius: BorderRadius.circular(18),
+          boxShadow: [BoxShadow(color: RC.primary.withValues(alpha: 0.35), blurRadius: 18, offset: const Offset(0, 8))],
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(18),
+            onTap: enabled ? onPressed : null,
+            child: Center(
+              child: loading
+                  ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2.6, color: Colors.white))
+                  : Row(mainAxisSize: MainAxisSize.min, children: [
+                      if (icon != null) ...[Icon(icon, color: Colors.white, size: 20), const SizedBox(width: 8)],
+                      Text(label, style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w800)),
+                    ]),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class GradientFab extends StatelessWidget {
+  const GradientFab({super.key, required this.onPressed, this.icon = Icons.add_rounded, this.heroTag});
+  final VoidCallback onPressed;
+  final IconData icon;
+  final Object? heroTag;
+  @override
+  Widget build(BuildContext context) => Container(
+        width: 62,
+        height: 62,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          gradient: RC.gradient,
+          boxShadow: [BoxShadow(color: RC.primary.withValues(alpha: 0.45), blurRadius: 20, offset: const Offset(0, 8))],
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(customBorder: const CircleBorder(), onTap: onPressed,
+              child: Icon(icon, color: Colors.white, size: 32)),
+        ),
+      );
+}
+
+// ------------------------------------------------------------ cards
+class SoftCard extends StatelessWidget {
+  const SoftCard({super.key, required this.child, this.padding = const EdgeInsets.all(16), this.onTap, this.color, this.radius = 20});
+  final Widget child;
+  final EdgeInsets padding;
+  final VoidCallback? onTap;
+  final Color? color;
+  final double radius;
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        color: color ?? context.card,
+        borderRadius: BorderRadius.circular(radius),
+        boxShadow: context.isDark
+            ? null
+            : [BoxShadow(color: const Color(0xFF5B6CF0).withValues(alpha: 0.07), blurRadius: 18, offset: const Offset(0, 6))],
+      ),
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(radius),
+          onTap: onTap,
+          child: Padding(padding: padding, child: child),
+        ),
+      ),
+    );
+  }
+}
+
+class GradientScaffoldBody extends StatelessWidget {
+  const GradientScaffoldBody({super.key, required this.child, this.gradient});
+  final Widget child;
+  final Gradient? gradient;
+  @override
+  Widget build(BuildContext context) =>
+      DecoratedBox(decoration: BoxDecoration(gradient: gradient ?? Bg.of(context)), child: child);
+}
+
+class Badge2 extends StatelessWidget {
+  const Badge2({super.key, required this.count, required this.child});
+  final int count;
+  final Widget child;
+  @override
+  Widget build(BuildContext context) => Stack(clipBehavior: Clip.none, children: [
+        child,
+        if (count > 0)
+          Positioned(
+            right: -6,
+            top: -4,
+            child: AnimatedScale(
+              scale: 1,
+              duration: const Duration(milliseconds: 300),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                constraints: const BoxConstraints(minWidth: 18),
+                decoration: BoxDecoration(color: const Color(0xFFFF5A6E), borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: context.card, width: 1.5)),
+                child: Text('$count', textAlign: TextAlign.center,
+                    style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w800)),
+              ),
+            ),
+          ),
+      ]);
+}
+
+// ------------------------------------------------------------ dates
+const _months = ['янв.', 'февр.', 'мар.', 'апр.', 'мая', 'июн.', 'июл.', 'авг.', 'сент.', 'окт.', 'нояб.', 'дек.'];
+const _wd = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'];
+String humanDate(DateTime d) {
+  final t = today();
+  final dd = DateTime(d.year, d.month, d.day);
+  final diff = dd.difference(t).inDays;
+  if (diff == 0) return 'Сегодня';
+  if (diff == 1) return 'Завтра';
+  if (diff == -1) return 'Вчера';
+  final base = '${_wd[d.weekday - 1]}, ${d.day} ${_months[d.month - 1]}';
+  return d.year == t.year ? base : '$base ${d.year}';
+}
+
+String humanDateTime(DateTime d) =>
+    '${humanDate(d)}, ${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+
+String plural(int n, String one, String few, String many) {
+  final m10 = n % 10, m100 = n % 100;
+  if (m10 == 1 && m100 != 11) return one;
+  if (m10 >= 2 && m10 <= 4 && (m100 < 10 || m100 >= 20)) return few;
+  return many;
+}
