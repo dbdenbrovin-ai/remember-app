@@ -300,7 +300,7 @@ class _MembersSheet extends StatelessWidget {
         for (final m in members)
           ListTile(
             contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-            leading: Avatar(m.profile, size: 42),
+            leading: Avatar(m.profile, size: 42, zoomable: true),
             title: UserName(m.profile, suffix: m.profile.id == s.uid ? ' (вы)' : '', style: const TextStyle(fontWeight: FontWeight.w700)),
             subtitle: Text('@${m.profile.nickname}${m.role == 'owner' ? ' · владелец' : ''}'),
             trailing: isOwner && m.role != 'owner'

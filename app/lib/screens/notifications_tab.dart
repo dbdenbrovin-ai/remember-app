@@ -23,7 +23,7 @@ class RequestCard extends StatelessWidget {
       child: SoftCard(
         child: Column(children: [
           Row(children: [
-            Avatar(r.from, size: 48),
+            Avatar(r.from, size: 48, zoomable: true),
             const SizedBox(width: 12),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -146,7 +146,7 @@ class NotificationsTab extends StatelessWidget {
               child: Column(children: [
                 for (final r in s.outgoing)
                   ListTile(
-                    leading: Avatar(r.to, size: 40),
+                    leading: Avatar(r.to, size: 40, zoomable: true),
                     title: UserName(r.to, style: const TextStyle(fontWeight: FontWeight.w800)),
                     subtitle: Text('@${r.to.nickname} · ждём ответа'),
                     trailing: TextButton(onPressed: () => s.cancelRequest(r), child: const Text('Отменить')),

@@ -1,0 +1,101 @@
+# Публикация Android-версии в GitHub Releases (для автообновления в приложении).
+# Запуск: push тега vX.Y.Z (версия должна совпадать с version в app/pubspec.yaml)
+#         или вкладка Actions → "Android release" → Run workflow.
+# Ключ подписи НЕ хранится в репозитории — берётся из секретов репозитория:
+#   ANDROID_KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD
+name: Android release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Тег (пусто — v<версия из pubspec.yaml>)'
+        required: false
+permissions:
+  contents: write
+concurrency:
+  group: android-release
+  cancel-in-progress: false
+env:
+  # SHA-256 сертификата подписи Remember! (публичный отпечаток). Защита от
+  # публикации APK, подписанного другим ключом — такой не встанет поверх старого.
+  EXPECTED_CERT_SHA256: f198536b4f30bbb0d8e65729750033f9a86a09a4aea3b8b53c4cd26a7a5cf8dc
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.1
+          cache: true
+      - name: Версия и тег
+        id: ver
+        run: |
+          V=$(grep -E '^version:' app/pubspec.yaml | sed -E 's/version:[[:space:]]*([0-9.]+).*/\1/')
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then TAG="${GITHUB_REF_NAME}"; else TAG="${{ github.event.inputs.tag }}"; fi
+          [ -z "$TAG" ] && TAG="v$V"
+          if [ "${TAG#v}" != "$V" ]; then
+            echo "::error::Тег $TAG не совпадает с версией $V в app/pubspec.yaml — поднимите version и повторите"; exit 1
+          fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+      - name: Ключ подписи из секретов
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -z "$KS_B64" ] || [ -z "$KS_PASS" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASS" ]; then
+            echo "::error::Не заданы секреты ANDROID_KEYSTORE_BASE64 / KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD"; exit 1
+          fi
+          echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          {
+            echo "storeFile=$RUNNER_TEMP/release.jks"
+            echo "storePassword=$KS_PASS"
+            echo "keyAlias=$KEY_ALIAS"
+            echo "keyPassword=$KEY_PASS"
+          } > "$RUNNER_TEMP/key.properties"
+          echo "REMEMBER_KEY_PROPERTIES=$RUNNER_TEMP/key.properties" >> "$GITHUB_ENV"
+      - name: Тесты
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter test test/sync_core_test.dart test/updater_test.dart
+      - name: Сборка APK
+        working-directory: app
+        run: flutter build apk --release
+      - name: Проверка подписи
+        run: |
+          APK=app/build/app/outputs/flutter-apk/app-release.apk
+          AS=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner
+          SHA=$("$AS" verify --print-certs "$APK" | grep 'certificate SHA-256 digest' | head -1 | awk '{print $NF}')
+          echo "cert: $SHA"
+          if [ "$SHA" != "$EXPECTED_CERT_SHA256" ]; then echo "::error::APK подписан не тем ключом ($SHA)"; exit 1; fi
+          mkdir -p out && cp "$APK" out/Remember.apk
+          rm -f "$RUNNER_TEMP/release.jks" "$RUNNER_TEMP/key.properties"
+      - name: Описание релиза
+        run: |
+          F="release-notes/${{ steps.ver.outputs.tag }}.md"
+          if [ -f "$F" ]; then cp "$F" out/notes.md; else
+            echo "Remember! ${{ steps.ver.outputs.tag }}" > out/notes.md
+            echo "" >> out/notes.md
+            git log -n 15 --pretty='- %s' >> out/notes.md
+          fi
+      - name: GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: Remember! ${{ steps.ver.outputs.tag }}
+          body_path: out/notes.md
+          files: out/Remember.apk
+          make_latest: 'true'
+          fail_on_unmatched_files: true

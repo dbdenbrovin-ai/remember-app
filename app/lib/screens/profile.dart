@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import '../avatar_picker.dart';
 import '../config.dart';
 import '../models.dart';
 import '../notifications.dart';
 import '../theme.dart';
+import '../updater.dart';
 import '../widgets/common.dart';
 import 'home.dart';
 import 'notifications_tab.dart';
@@ -174,21 +176,79 @@ void showAppearance(BuildContext context) => showModalBottomSheet(
 
 void showAbout(BuildContext context) => showDialog(
       context: context,
-      builder: (c) => AlertDialog(
-        content: Column(mainAxisSize: MainAxisSize.min, children: [
-          const AppLogo(size: 80),
-          const SizedBox(height: 14),
-          Text(AppConfig.appName, style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: c.ink)),
-          Text('Версия ${AppConfig.version}', style: TextStyle(color: c.muted)),
-          const SizedBox(height: 10),
-          Text(AppConfig.tagline, textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.w700, color: c.ink)),
-          const SizedBox(height: 6),
-          Text('Общие списки, друзья и синхронизация в реальном времени.',
-              textAlign: TextAlign.center, style: TextStyle(color: c.muted)),
-        ]),
-        actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('Закрыть'))],
-      ),
+      builder: (c) => const _AboutDialog(),
     );
+
+class _AboutDialog extends StatefulWidget {
+  const _AboutDialog();
+  @override
+  State<_AboutDialog> createState() => _AboutDialogState();
+}
+
+class _AboutDialogState extends State<_AboutDialog> {
+  PackageInfo? _pi;
+  bool _checking = false;
+
+  @override
+  void initState() {
+    super.initState();
+    Updater.info().then((v) {
+      if (mounted) setState(() => _pi = v);
+    }).catchError((_) {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context;
+    final s = context.store;
+    final ver = _pi == null ? '…' : '${_pi!.version} (сборка ${_pi!.buildNumber})';
+    return AlertDialog(
+      content: Column(mainAxisSize: MainAxisSize.min, children: [
+        const AppLogo(size: 80),
+        const SizedBox(height: 14),
+        Text(AppConfig.appName, style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: c.ink)),
+        Text('Версия $ver', style: TextStyle(color: c.muted, fontWeight: FontWeight.w600)),
+        const SizedBox(height: 10),
+        Text(AppConfig.tagline, textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.w700, color: c.ink)),
+        const SizedBox(height: 6),
+        Text('Общие списки, друзья и синхронизация в реальном времени. Работает и без интернета.',
+            textAlign: TextAlign.center, style: TextStyle(color: c.muted)),
+        const SizedBox(height: 12),
+        Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+          Icon(s.online && !s.forceOffline ? Icons.cloud_done_rounded : Icons.cloud_off_rounded, size: 16, color: RC.primary),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              s.online && !s.forceOffline
+                  ? (s.pendingCount == 0 ? 'Всё синхронизировано' : 'Отправляем изменения: ${s.pendingCount}')
+                  : 'Офлайн · не отправлено: ${s.pendingCount}',
+              style: TextStyle(color: c.muted, fontWeight: FontWeight.w700, fontSize: 13),
+            ),
+          ),
+        ]),
+        if (Updater.supported) ...[
+          const SizedBox(height: 14),
+          SizedBox(
+            width: double.infinity,
+            child: GradientButton(
+              label: 'Проверить обновления',
+              icon: Icons.system_update_rounded,
+              loading: _checking,
+              onPressed: _checking
+                  ? null
+                  : () async {
+                      setState(() => _checking = true);
+                      await Updater.check(context, force: true);
+                      if (mounted) setState(() => _checking = false);
+                    },
+            ),
+          ),
+        ],
+      ]),
+      actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('Закрыть'))],
+    );
+  }
+}
 
 // ======================================================================
 class FriendsScreen extends StatefulWidget {
@@ -278,7 +338,7 @@ class _FriendsScreenState extends State<FriendsScreen> {
             child: Column(children: [
               for (final p in _found)
                 ListTile(
-                  leading: Avatar(p, size: 42),
+                  leading: Avatar(p, size: 42, zoomable: true),
                   title: UserName(p, style: const TextStyle(fontWeight: FontWeight.w800)),
                   subtitle: Text('@${p.nickname}'),
                   trailing: s.friends.any((f) => f.id == p.id)
@@ -302,7 +362,7 @@ class _FriendsScreenState extends State<FriendsScreen> {
             child: Column(children: [
               for (final r in s.outgoing)
                 ListTile(
-                  leading: Avatar(r.to, size: 40),
+                  leading: Avatar(r.to, size: 40, zoomable: true),
                   title: UserName(r.to, style: const TextStyle(fontWeight: FontWeight.w800)),
                   subtitle: Text('@${r.to.nickname}'),
                   trailing: TextButton(onPressed: () => s.cancelRequest(r), child: const Text('Отменить')),
@@ -325,7 +385,7 @@ class _FriendsScreenState extends State<FriendsScreen> {
             child: Column(children: [
               for (final f in s.friends)
                 ListTile(
-                  leading: Avatar(f, size: 42),
+                  leading: Avatar(f, size: 42, zoomable: true),
                   title: UserName(f, style: const TextStyle(fontWeight: FontWeight.w800)),
                   subtitle: Text('@${f.nickname}'),
                   trailing: PopupMenuButton<String>(

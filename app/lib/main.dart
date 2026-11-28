@@ -39,6 +39,7 @@ class RememberApp extends StatelessWidget {
           locale: const Locale('ru'),
           supportedLocales: const [Locale('ru'), Locale('en')],
           localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          builder: (context, child) => OfflineBanner(child: child ?? const SizedBox.shrink()),
           home: home ?? const AuthGate(),
         ),
       ),

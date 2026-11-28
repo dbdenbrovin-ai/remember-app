@@ -506,6 +506,7 @@ class TaskTile extends StatelessWidget {
     }
     if (t.reminderAt != null && !t.done) chip(Icons.notifications_none_rounded, humanDate(t.reminderAt!));
     if (t.notes.trim().isNotEmpty) chip(Icons.sticky_note_2_outlined, 'Заметка');
+    if (s.taskPending(t.id)) chip(Icons.cloud_upload_outlined, 'не синхронизировано', c: RC.primary);
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),

@@ -141,6 +141,12 @@ class Task {
         'my_day': myDay == null ? null : dateOnly(myDay!),
         'assigned_to': assignedTo, 'position': position,
       };
+  /// Полная строка для локальной БД/вставки (updated_at/created_at ставит ядро синхронизации)
+  Map<String, dynamic> toRow() => {
+        ...toInsert(),
+        'created_by': createdBy,
+        'done_at': doneAt?.toUtc().toIso8601String(),
+      };
   bool get inMyDay => myDay != null && dateOnly(myDay!) == dateOnly(DateTime.now());
   bool get overdue => !done && dueDate != null && dueDate!.isBefore(today());
 }
@@ -148,14 +154,17 @@ class Task {
 class TaskStep {
   final String id;
   final String taskId;
+  final String? listId;
   String title;
   bool done;
   double position;
-  TaskStep({required this.id, required this.taskId, required this.title, this.done = false, double? position})
+  TaskStep({required this.id, required this.taskId, this.listId, required this.title, this.done = false, double? position})
       : position = position ?? DateTime.now().millisecondsSinceEpoch / 1000;
   factory TaskStep.fromJson(Map<String, dynamic> j) => TaskStep(
-      id: j['id'], taskId: j['task_id'], title: j['title'], done: j['done'] ?? false,
+      id: j['id'], taskId: j['task_id'], listId: j['list_id'], title: j['title'], done: j['done'] ?? false,
       position: (j['position'] as num?)?.toDouble());
+  Map<String, dynamic> toRow() =>
+      {'id': id, 'task_id': taskId, 'list_id': listId, 'title': title, 'done': done, 'position': position};
 }
 
 class FriendRequest {

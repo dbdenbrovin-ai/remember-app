@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import '../models.dart';
 import '../theme.dart';
+import '../updater.dart';
 import '../widgets/common.dart';
 import 'create_list.dart';
 import 'list_screen.dart';
@@ -19,6 +20,36 @@ class HomeShell extends StatefulWidget {
 class HomeShellState extends State<HomeShell> {
   late int tab = widget.initialTab;
   final scaffoldKey = GlobalKey<ScaffoldState>();
+  AppLifecycleListener? _life;
+  bool _wasOnline = true;
+
+  @override
+  void initState() {
+    super.initState();
+    // Проверка обновлений (Android): при запуске, при возвращении в приложение
+    // и когда появляется интернет — не чаще раза в 6 часов.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _checkUpdate());
+    _life = AppLifecycleListener(onResume: _checkUpdate);
+  }
+
+  void _checkUpdate() {
+    if (!mounted || context.storeRead.demo) return;
+    Updater.check(context);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final online = context.store.online;
+    if (online && !_wasOnline) WidgetsBinding.instance.addPostFrameCallback((_) => _checkUpdate());
+    _wasOnline = online;
+  }
+
+  @override
+  void dispose() {
+    _life?.dispose();
+    super.dispose();
+  }
 
   void go(int i) => setState(() => tab = i);
 
@@ -235,6 +266,7 @@ class ListRow extends StatelessWidget {
                     style: TextStyle(fontSize: 12.5, color: context.muted, fontWeight: FontWeight.w600)),
             ]),
           ),
+          if (s.listPending(list.id)) ...[const PendingMark(), const SizedBox(width: 8)],
           if (showMembers) ...[AvatarStack(mem.map((m) => m.profile).toList(), size: 26), const SizedBox(width: 10)]
           else if (s.isShared(list)) ...[Icon(Icons.people_alt_outlined, size: 18, color: context.muted), const SizedBox(width: 10)],
           AnimatedSwitcher(

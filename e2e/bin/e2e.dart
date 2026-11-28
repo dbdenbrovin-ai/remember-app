@@ -4,6 +4,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'package:http/http.dart' as http;
 import 'package:supabase/supabase.dart';
 
@@ -165,6 +166,63 @@ Future<void> main() async {
     } on PostgrestException catch (e) {
       stdout.writeln('  ⏭  v1.1 ещё не применена в Supabase (${e.message}) — пропускаю');
     }
+    stdout.writeln('8) v1.2: офлайн-синхронизация (клиентские id, повторы, LWW)');
+    {
+      String uuid() {
+        final r = Random.secure();
+        String h(int n) => List.generate(n, (_) => r.nextInt(16).toRadixString(16)).join();
+        return '${h(8)}-${h(4)}-4${h(3)}-a${h(3)}-${h(12)}';
+      }
+
+      final lid = uuid(), tid = uuid(), sid = uuid();
+      final ts = DateTime.now().toUtc().toIso8601String();
+      final listRow = {'id': lid, 'owner_id': aId, 'name': 'Офлайн', 'color': '#5B6CF0', 'created_at': ts, 'updated_at': ts};
+      await a.from('lists').upsert(listRow, onConflict: 'id', ignoreDuplicates: true);
+      await a.from('lists').upsert(listRow, onConflict: 'id', ignoreDuplicates: true); // повтор после обрыва связи
+      final taskRow = {'id': tid, 'list_id': lid, 'title': 'Создано офлайн', 'created_at': ts, 'updated_at': ts};
+      await a.from('tasks').upsert(taskRow, onConflict: 'id', ignoreDuplicates: true);
+      await a.from('tasks').upsert(taskRow, onConflict: 'id', ignoreDuplicates: true);
+      ok((await a.from('tasks').select().eq('id', tid)).length == 1, 'строки с id клиента создаются, повтор отправки не дублирует');
+      var v12 = true;
+      try {
+        await a.from('task_steps').select('updated_at').limit(1);
+      } on PostgrestException {
+        v12 = false;
+      }
+      if (v12) {
+        await a.from('task_steps').upsert({'id': sid, 'task_id': tid, 'list_id': lid, 'title': 'шаг', 'updated_at': ts},
+            onConflict: 'id', ignoreDuplicates: true);
+        await a.from('tasks').update({'title': 'Свежая правка'}).eq('id', tid);
+        final old = DateTime.now().toUtc().subtract(const Duration(minutes: 10)).toIso8601String();
+        await a.from('tasks').update({'title': 'Старая офлайн-правка', 'updated_at': old}).eq('id', tid);
+        final t1 = await a.from('tasks').select('title').eq('id', tid).single();
+        ok(t1['title'] == 'Свежая правка', 'LWW: старая офлайн-правка не затирает более новую');
+        final newer = DateTime.now().toUtc().add(const Duration(seconds: 30)).toIso8601String();
+        await a.from('tasks').update({'title': 'Новая офлайн-правка', 'updated_at': newer}).eq('id', tid);
+        final t2 = await a.from('tasks').select('title').eq('id', tid).single();
+        ok(t2['title'] == 'Новая офлайн-правка', 'LWW: более новая офлайн-правка применяется');
+        final fut = DateTime.now().toUtc().add(const Duration(days: 2)).toIso8601String();
+        await a.from('task_steps').update({'done': true, 'updated_at': fut}).eq('id', sid);
+        final st = await a.from('task_steps').select('done,updated_at').eq('id', sid).single();
+        ok(st['done'] == true && DateTime.parse(st['updated_at']).isBefore(DateTime.now().toUtc().add(const Duration(minutes: 6))),
+            'время из будущего обрезается (защита от неверных часов)');
+      } else {
+        String? code;
+        try {
+          await a.from('task_steps').upsert({'id': sid, 'task_id': tid, 'list_id': lid, 'title': 'шаг', 'updated_at': ts},
+              onConflict: 'id', ignoreDuplicates: true);
+        } on PostgrestException catch (e) {
+          code = e.code;
+        }
+        ok(code == 'PGRST204', 'без v1.2 сервер отвечает PGRST204 — приложение повторит без updated_at ($code)');
+        await a.from('task_steps').upsert({'id': sid, 'task_id': tid, 'list_id': lid, 'title': 'шаг'},
+            onConflict: 'id', ignoreDuplicates: true);
+        ok((await a.from('task_steps').select().eq('id', sid)).length == 1, 'повтор без updated_at проходит');
+        stdout.writeln('  ⏭  v1.2 ещё не применена в Supabase — LWW-проверки пропущены');
+      }
+      await a.from('lists').delete().eq('id', lid);
+      ok((await a.from('tasks').select().eq('id', tid)).isEmpty, 'удаление списка удаляет его задачи');
+    }
     await a.removeChannel(chA);
     await b.removeChannel(chB);
     for (final cl in [a, b, c]) {
@@ -174,7 +232,7 @@ Future<void> main() async {
     stdout.writeln('  ❌ Ошибка: $e\n$st');
     failures++;
   } finally {
-    stdout.writeln('8) Удаление тестовых пользователей');
+    stdout.writeln('9) Удаление тестовых пользователей');
     for (final id in created) {
       await adminDelete(id);
     }

@@ -1,11 +1,20 @@
 import 'dart:async';
-import 'dart:typed_data';
+import 'dart:convert';
+import 'dart:io';
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'config.dart';
 import 'models.dart';
 import 'notifications.dart';
+import 'sync/sqlite_db.dart';
+import 'sync/supabase_remote.dart';
+import 'sync/sync_core.dart';
 
-/// Всё состояние приложения + синхронизация с Supabase (Realtime).
+/// Состояние приложения. Офлайн-first: списки, задачи и шаги живут в локальной
+/// SQLite-базе (SyncCore), изменения копятся в очереди и уходят на сервер,
+/// когда появляется интернет. Друзья/участники/профиль кэшируются для просмотра.
 class AppStore extends ChangeNotifier {
   AppStore({this.demo = false});
   final bool demo;
@@ -27,25 +36,86 @@ class AppStore extends ChangeNotifier {
   List<FriendRequest> outgoing = [];
   bool loaded = false;
 
+  /// Есть ли связь с сервером (не просто Wi‑Fi/мобильная сеть, а реальный ответ Supabase).
+  bool online = true;
+  bool syncing = false;
+
+  /// Только для демо/скриншотов: показать офлайн-режим
+  bool forceOffline = false;
+  DateTime? lastSyncedAt;
+
   final _messages = StreamController<String>.broadcast();
   Stream<String> get messages => _messages.stream;
 
+  SyncCore? _core;
+  SqliteLocalDb? _db;
+  String? _coreUid;
+  Map<String, dynamic> _social = {};
+  Duration _clockOffset = Duration.zero;
+
   RealtimeChannel? _channel;
   Timer? _debounce;
-  bool _refreshing = false;
+  Timer? _probeTimer;
+  StreamSubscription<List<ConnectivityResult>>? _connSub;
+  AppLifecycleListener? _life;
+  bool _syncing = false;
   bool _again = false;
+
+  /// Сколько изменений ещё не отправлено на сервер
+  int get pendingCount => demo ? _demoPending.length : (_core?.pendingCount ?? 0);
+  final Set<String> _demoPending = {};
+  bool listPending(String id) => demo ? _demoPending.contains(id) : (_core?.hasPending('lists', id) ?? false);
+  bool taskPending(String id) =>
+      (demo && _demoPending.contains(id)) ||
+      _core != null &&
+      (_core!.hasPending('tasks', id) ||
+          _core!.outbox.any((m) => m.table == 'task_steps' && (m.data['task_id'] == id ||
+              steps.any((s) => s.id == m.id && s.taskId == id))));
 
   // ---------------------------------------------------------------- life
   Future<void> start() async {
     if (demo) return;
-    await refresh();
-    _subscribe();
+    final id = uid;
+    if (id == null) return;
+    if (_coreUid != id) {
+      await _closeLocal();
+      final db = await SqliteLocalDb.open(id);
+      final core = SyncCore(db, clock: () => DateTime.now().add(_clockOffset));
+      await core.load();
+      _db = db;
+      _core = core;
+      _coreUid = id;
+      final raw = core.meta['social'];
+      _social = raw == null ? {} : Map<String, dynamic>.from(jsonDecode(raw) as Map);
+      loaded = raw != null || core.rows('lists').isNotEmpty;
+      _rebuild();
+    }
+    _connSub ??= Connectivity().onConnectivityChanged.listen((r) {
+      if (r.isEmpty || r.every((x) => x == ConnectivityResult.none)) {
+        _setOnline(false);
+      } else {
+        _checkOnline();
+      }
+    });
+    _life ??= AppLifecycleListener(onResume: _checkOnline);
+    await _checkOnline();
   }
 
   Future<void> stop() async {
     _debounce?.cancel();
-    if (_channel != null) await sb.removeChannel(_channel!);
+    _probeTimer?.cancel();
+    _probeTimer = null;
+    await _connSub?.cancel();
+    _connSub = null;
+    _life?.dispose();
+    _life = null;
+    if (_channel != null) {
+      try {
+        await sb.removeChannel(_channel!);
+      } catch (_) {}
+    }
     _channel = null;
+    await _closeLocal();
     me = null;
     lists = [];
     members = {};
@@ -55,77 +125,141 @@ class AppStore extends ChangeNotifier {
     incoming = [];
     outgoing = [];
     loaded = false;
+    online = true;
+    notifyListeners();
+  }
+
+  Future<void> _closeLocal() async {
+    final db = _db;
+    _db = null;
+    _core = null;
+    _coreUid = null;
+    _social = {};
+    if (db != null) await db.close();
+  }
+
+  // ---------------------------------------------------------------- connectivity
+  Future<bool> _probe() async {
+    final c = HttpClient()..connectionTimeout = const Duration(seconds: 6);
+    try {
+      final req = await c.getUrl(Uri.parse('${AppConfig.supabaseUrl}/auth/v1/health')).timeout(const Duration(seconds: 7));
+      req.headers.set('apikey', AppConfig.supabaseKey);
+      final resp = await req.close().timeout(const Duration(seconds: 8));
+      await resp.drain<void>();
+      final date = resp.headers.value('date');
+      if (date != null) {
+        final off = HttpDate.parse(date).difference(DateTime.now());
+        // точность заголовка Date — 1 секунда; мелкий шум не учитываем
+        _clockOffset = off.inSeconds.abs() >= 3 ? off : Duration.zero;
+      }
+      return resp.statusCode < 500;
+    } catch (_) {
+      return false;
+    } finally {
+      c.close(force: true);
+    }
+  }
+
+  Future<void> _checkOnline() async {
+    if (demo || uid == null) return;
+    final ok = await _probe();
+    if (!ok) {
+      _setOnline(false);
+      if (!loaded) {
+        loaded = true;
+        notifyListeners();
+      }
+      return;
+    }
+    final was = online;
+    _setOnline(true);
+    if (_channel == null || !was) _subscribe();
+    await sync();
+  }
+
+  void _setOnline(bool v) {
+    if (v) {
+      _probeTimer?.cancel();
+      _probeTimer = null;
+    } else {
+      _probeTimer ??= Timer.periodic(const Duration(seconds: 15), (_) => _checkOnline());
+    }
+    if (online == v) return;
+    online = v;
     notifyListeners();
   }
 
   void _subscribe() {
-    _channel?.unsubscribe();
-    final ch = sb.channel('remember-sync-${uid ?? ''}');
+    final old = _channel;
+    if (old != null) {
+      sb.removeChannel(old).catchError((_) => 'error');
+    }
+    final ch = sb.channel('remember-sync-${uid ?? ''}-${DateTime.now().millisecondsSinceEpoch}');
     for (final t in ['tasks', 'task_steps', 'lists', 'list_members', 'friend_requests', 'friendships', 'profiles']) {
       ch.onPostgresChanges(event: PostgresChangeEvent.all, schema: 'public', table: t, callback: (_) => _schedule());
     }
     ch.subscribe((status, err) {
       if (status == RealtimeSubscribeStatus.subscribed) _schedule();
+      if (status == RealtimeSubscribeStatus.channelError || status == RealtimeSubscribeStatus.timedOut) {
+        // связь пропала — проверим и при возвращении переподпишемся
+        _checkOnline();
+      }
     });
     _channel = ch;
   }
 
-  void _schedule() {
+  void _schedule([Duration d = const Duration(milliseconds: 250)]) {
     _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 250), refresh);
+    _debounce = Timer(d, sync);
   }
 
-  Future<void> refresh() async {
-    if (demo || uid == null) return;
-    if (_refreshing) {
+  /// После локального изменения: если есть связь — скоро отправим.
+  void _changed() {
+    _rebuild();
+    notifyListeners();
+    _syncReminders();
+    if (online) _schedule(const Duration(milliseconds: 400));
+  }
+
+  /// Совместимость со старым кодом экранов (pull-to-refresh и т.п.)
+  Future<void> refresh() => online ? sync() : _checkOnline();
+
+  /// Отправить очередь → загрузить свежие данные с сервера.
+  Future<void> sync() async {
+    final core = _core;
+    if (demo || uid == null || core == null) return;
+    if (_syncing) {
       _again = true;
       return;
     }
-    _refreshing = true;
+    _syncing = true;
+    syncing = true;
+    notifyListeners();
     try {
-      final id = uid!;
-      final res = await Future.wait([
-        sb.from('profiles').select().eq('id', id).maybeSingle(),
-        sb.from('lists').select().order('position'),
-        sb.from('list_members').select('list_id,user_id,role,added_at,profile:profiles(*)'),
-        sb.from('tasks').select().order('position'),
-        sb.from('task_steps').select().order('position'),
-        sb.from('friendships').select('friend_id,profile:profiles!friendships_friend_id_fkey(*)').eq('user_id', id),
-        sb.from('friend_requests')
-            .select('*,from:profiles!friend_requests_from_id_fkey(*),to:profiles!friend_requests_to_id_fkey(*)')
-            .eq('status', 'pending')
-            .order('created_at', ascending: false),
-      ]);
-      me = res[0] == null ? null : Profile.fromJson(res[0] as Map<String, dynamic>);
-      lists = (res[1] as List).map((e) => TodoList.fromJson(e)).toList();
-      final mem = <String, List<Member>>{};
-      for (final e in res[2] as List) {
-        final m = Member.fromJson(e);
-        (mem[m.listId] ??= []).add(m);
+      final r = await core.flush(SupabaseRemote(sb), classifyError);
+      for (final e in r.errors) {
+        _messages.add('Не удалось сохранить изменение на сервере: ${humanError(e)}');
       }
-      for (final l in mem.values) {
-        l.sort((a, b) => a.role == 'owner' ? -1 : (b.role == 'owner' ? 1 : a.addedAt.compareTo(b.addedAt)));
+      if (r.stoppedOffline) {
+        _setOnline(false);
+        return;
       }
-      members = mem;
-      tasks = (res[3] as List).map((e) => Task.fromJson(e)).toList();
-      steps = (res[4] as List).map((e) => TaskStep.fromJson(e)).toList();
-      friends = (res[5] as List).map((e) => Profile.fromJson(e['profile'])).toList()
-        ..sort((a, b) => a.displayName.toLowerCase().compareTo(b.displayName.toLowerCase()));
-      final reqs = (res[6] as List).map((e) => FriendRequest.fromJson(e)).toList();
-      incoming = reqs.where((r) => r.to.id == id).toList();
-      outgoing = reqs.where((r) => r.from.id == id).toList();
-      if (!loaded && lists.where((l) => l.ownerId == id).isEmpty) {
-        loaded = true;
-        await createList(name: 'Задачи', emoji: '✅', color: '#5B6CF0', silent: true);
-      }
-      loaded = true;
-      notifyListeners();
-      Reminders.instance.sync(tasks.where((t) => t.assignedTo == null || t.assignedTo == id).toList(), lists);
+      await _pull(core);
+      if (!identical(core, _core)) return;
+      lastSyncedAt = DateTime.now();
+      _setOnline(true);
     } catch (e) {
-      debugPrint('refresh error: $e');
-      _messages.add('Нет связи с сервером. Проверьте интернет.');
+      debugPrint('sync error: $e');
+      if (classifyError(e) == FailKind.network) {
+        _setOnline(false);
+      } else {
+        _messages.add(humanError(e.toString()));
+      }
     } finally {
-      _refreshing = false;
+      _syncing = false;
+      syncing = false;
+      if (!loaded) loaded = true;
+      notifyListeners();
       if (_again) {
         _again = false;
         _schedule();
@@ -133,37 +267,113 @@ class AppStore extends ChangeNotifier {
     }
   }
 
-  Future<T?> _guard<T>(Future<T> Function() f, {String? fail}) async {
-    if (demo) return null;
-    try {
-      return await f();
-    } on PostgrestException catch (e) {
-      _messages.add(fail ?? humanError(e.message));
-      _schedule();
-    } catch (e) {
-      _messages.add(fail ?? humanError(e.toString()));
-      _schedule();
+  static List<Row> _rows(dynamic v) => (v as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+
+  Future<void> _pull(SyncCore core) async {
+    final id = uid!;
+    final res = await Future.wait([
+      sb.from('profiles').select().eq('id', id).maybeSingle(),
+      sb.from('lists').select().order('position'),
+      sb.from('list_members').select('list_id,user_id,role,added_at,profile:profiles(*)'),
+      sb.from('tasks').select().order('position'),
+      sb.from('task_steps').select().order('position'),
+      sb.from('friendships').select('friend_id,profile:profiles!friendships_friend_id_fkey(*)').eq('user_id', id),
+      sb.from('friend_requests')
+          .select('*,from:profiles!friend_requests_from_id_fkey(*),to:profiles!friend_requests_to_id_fkey(*)')
+          .eq('status', 'pending')
+          .order('created_at', ascending: false),
+    ]);
+    if (!identical(core, _core)) return; // пользователь вышел во время загрузки
+    core.mergeRemote('lists', _rows(res[1]));
+    core.mergeRemote('tasks', _rows(res[3]));
+    core.mergeRemote('task_steps', _rows(res[4]));
+    _social = {
+      'me': res[0],
+      'members': res[2],
+      'friends': res[5],
+      'requests': res[6],
+    };
+    await core.setMeta('social', jsonEncode(_social));
+    loaded = true;
+    if (core.meta['default_list'] == null) {
+      await core.setMeta('default_list', '1');
+      if (core.rows('lists').where((l) => l['owner_id'] == id).isEmpty) {
+        await createList(name: 'Задачи', emoji: '✅', color: '#5B6CF0', silent: true);
+      }
     }
-    return null;
+    _rebuild();
+    notifyListeners();
+    _syncReminders();
   }
+
+  /// Пересобрать модели из локальной БД и кэша.
+  void _rebuild() {
+    final core = _core;
+    if (core == null) return;
+    lists = core.rows('lists').map(TodoList.fromJson).toList()..sort((a, b) => a.position.compareTo(b.position));
+    tasks = core.rows('tasks').map(Task.fromJson).toList()..sort((a, b) => a.position.compareTo(b.position));
+    steps = core.rows('task_steps').map(TaskStep.fromJson).toList()..sort((a, b) => a.position.compareTo(b.position));
+    final m = _social['me'];
+    me = m == null ? me : Profile.fromJson(Map<String, dynamic>.from(m as Map));
+    final mem = <String, List<Member>>{};
+    for (final e in (_social['members'] as List?) ?? const []) {
+      final x = Member.fromJson(Map<String, dynamic>.from(e as Map));
+      (mem[x.listId] ??= []).add(x);
+    }
+    for (final l in mem.values) {
+      l.sort((a, b) => a.role == 'owner' ? -1 : (b.role == 'owner' ? 1 : a.addedAt.compareTo(b.addedAt)));
+    }
+    members = mem;
+    friends = ((_social['friends'] as List?) ?? const [])
+        .map((e) => Profile.fromJson(Map<String, dynamic>.from((e as Map)['profile'] as Map)))
+        .toList()
+      ..sort((a, b) => a.displayName.toLowerCase().compareTo(b.displayName.toLowerCase()));
+    final reqs = ((_social['requests'] as List?) ?? const [])
+        .map((e) => FriendRequest.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList();
+    final id = uid;
+    incoming = reqs.where((r) => r.to.id == id).toList();
+    outgoing = reqs.where((r) => r.from.id == id).toList();
+  }
+
+  /// Для действий, которым нужен сервер (друзья, приглашения, профиль).
+  bool _needOnline(String action) {
+    if (demo || online) return true;
+    _messages.add(offlineText(action));
+    return false;
+  }
+
+  static String offlineText(String action) => 'Нет интернета — $action можно, когда он появится 🌐';
 
   static String humanError(String m) {
     if (m.contains('user_not_found')) return 'Пользователь с таким ником не найден';
     if (m.contains('cannot_add_self')) return 'Нельзя добавить себя в друзья 🙂';
     if (m.contains('not_friends')) return 'Пригласить можно только друга';
-    if (m.contains('forbidden')) return 'Недостаточно прав';
+    if (m.contains('forbidden') || m.contains('row-level security')) return 'Недостаточно прав';
     if (m.contains('owner_cannot_leave')) return 'Владелец не может выйти из своего списка — удалите его';
     if (m.contains('assignee_not_member')) return 'Назначить можно только участника списка';
     if (m.contains('duplicate key') && m.contains('nickname')) return 'Этот ник уже занят';
     if (m.contains('nickname_check')) return 'Ник: 3–24 символа, латиница, цифры, _ и .';
-    if (m.contains('SocketException') || m.contains('Failed host lookup')) return 'Нет интернета';
+    if (m.contains('foreign key')) return 'Список или задачу уже удалили';
+    if (m.contains('SocketException') || m.contains('Failed host lookup') || m.contains('ClientException')) {
+      return 'Нет интернета';
+    }
     return 'Ошибка: $m';
   }
 
   // ---------------------------------------------------------------- helpers
   TodoList? listById(String id) => lists.where((l) => l.id == id).firstOrNull;
   Task? taskById(String id) => tasks.where((t) => t.id == id).firstOrNull;
-  List<Member> membersOf(String listId) => members[listId] ?? const [];
+  List<Member> membersOf(String listId) {
+    final m = members[listId];
+    if (m != null && m.isNotEmpty) return m;
+    // список создан офлайн и ещё не синхронизирован — владелец я
+    final l = listById(listId);
+    if (l != null && me != null && l.ownerId == me!.id) {
+      return [Member(listId: listId, role: 'owner', addedAt: l.createdAt, profile: me!)];
+    }
+    return const [];
+  }
   Profile? profileById(String? id) {
     if (id == null) return null;
     if (me?.id == id) return me;
@@ -207,24 +417,37 @@ class AppStore extends ChangeNotifier {
       ? smart(s).length
       : smart(s).where((t) => !t.done).length;
 
+
   // ---------------------------------------------------------------- lists
   Future<TodoList?> createList({required String name, String? emoji, String color = '#5B6CF0',
       bool shared = false, List<String> invite = const [], bool silent = false}) async {
     final l = TodoList(id: newId(), ownerId: uid!, name: name, emoji: emoji, color: color,
         isShared: shared || invite.isNotEmpty);
-    lists.add(l);
-    if (me != null) {
-      members[l.id] = [Member(listId: l.id, role: 'owner', addedAt: DateTime.now(), profile: me!)];
+    if (demo) {
+      lists.add(l);
+      notifyListeners();
+      return l;
     }
-    notifyListeners();
-    final ok = await _guard(() async {
-      await sb.from('lists').insert(l.toInsert());
-      for (final f in invite) {
-        await sb.rpc('add_list_member', params: {'p_list': l.id, 'p_user': f});
+    _core!.insert('lists', l.toInsert());
+    _changed();
+    if (invite.isNotEmpty) {
+      if (!online) {
+        _messages.add('Список создан. Пригласить друзей можно, когда появится интернет 🌐');
+      } else {
+        await sync();
+        for (final f in invite) {
+          try {
+            await sb.rpc('add_list_member', params: {'p_list': l.id, 'p_user': f});
+          } catch (e) {
+            _messages.add(classifyError(e) == FailKind.network
+                ? 'Список создан. Пригласить друзей можно, когда появится интернет 🌐'
+                : humanError(e.toString()));
+            break;
+          }
+        }
+        _schedule();
       }
-      return true;
-    });
-    if (ok == true && !silent) _schedule();
+    }
     return l;
   }
 
@@ -234,40 +457,66 @@ class AppStore extends ChangeNotifier {
     if (color != null) l.color = color;
     if (theme != null) l.theme = theme;
     if (shared != null) l.isShared = shared;
-    notifyListeners();
-    await _guard(() => sb.from('lists').update({
-          'name': l.name, 'emoji': l.emoji, 'color': l.color, 'theme': l.theme, 'is_shared': l.isShared,
-        }).eq('id', l.id));
+    if (demo) return notifyListeners();
+    _core!.update('lists', l.id, {
+      'name': l.name, 'emoji': l.emoji, 'color': l.color, 'theme': l.theme, 'is_shared': l.isShared,
+    });
+    _changed();
   }
 
   Future<void> deleteList(TodoList l) async {
-    lists.remove(l);
-    tasks.removeWhere((t) => t.listId == l.id);
-    notifyListeners();
-    await _guard(() => sb.from('lists').delete().eq('id', l.id));
+    if (demo) {
+      lists.remove(l);
+      tasks.removeWhere((t) => t.listId == l.id);
+      return notifyListeners();
+    }
+    _core!.delete('lists', l.id);
+    _changed();
   }
 
   Future<void> leaveList(TodoList l) async {
-    lists.remove(l);
-    tasks.removeWhere((t) => t.listId == l.id);
-    notifyListeners();
-    await _guard(() => sb.rpc('remove_list_member', params: {'p_list': l.id, 'p_user': uid}));
+    if (!_needOnline('выйти из списка')) return;
+    if (demo) {
+      lists.remove(l);
+      return notifyListeners();
+    }
+    try {
+      await sb.rpc('remove_list_member', params: {'p_list': l.id, 'p_user': uid});
+      await sync();
+    } catch (e) {
+      _messages.add(humanError(e.toString()));
+    }
   }
 
   Future<void> addMember(TodoList l, Profile p) async {
+    if (!_needOnline('пригласить в список')) return;
     final list = members[l.id] ??= [];
     if (list.every((m) => m.profile.id != p.id)) {
       list.add(Member(listId: l.id, role: 'member', addedAt: DateTime.now(), profile: p));
     }
     l.isShared = true;
     notifyListeners();
-    await _guard(() => sb.rpc('add_list_member', params: {'p_list': l.id, 'p_user': p.id}));
+    if (demo) return;
+    try {
+      if (_core!.hasPending('lists', l.id)) await sync(); // список должен уже быть на сервере
+      await sb.rpc('add_list_member', params: {'p_list': l.id, 'p_user': p.id});
+    } catch (e) {
+      _messages.add(humanError(e.toString()));
+    }
+    _schedule();
   }
 
   Future<void> removeMember(TodoList l, Profile p) async {
+    if (!_needOnline('удалить участника')) return;
     members[l.id]?.removeWhere((m) => m.profile.id == p.id);
     notifyListeners();
-    await _guard(() => sb.rpc('remove_list_member', params: {'p_list': l.id, 'p_user': p.id}));
+    if (demo) return;
+    try {
+      await sb.rpc('remove_list_member', params: {'p_list': l.id, 'p_user': p.id});
+    } catch (e) {
+      _messages.add(humanError(e.toString()));
+    }
+    _schedule();
   }
 
   // ---------------------------------------------------------------- tasks
@@ -275,18 +524,21 @@ class AppStore extends ChangeNotifier {
       {bool important = false, DateTime? due, DateTime? reminder, bool myDay = false}) async {
     final t = Task(id: newId(), listId: listId, createdBy: uid, title: title.trim(), important: important,
         dueDate: due, reminderAt: reminder, myDay: myDay ? today() : null);
-    tasks.add(t);
-    notifyListeners();
-    await _guard(() => sb.from('tasks').insert(t.toInsert()));
-    _syncReminders();
-    return t;
+    if (demo) {
+      tasks.add(t);
+      notifyListeners();
+      return t;
+    }
+    _core!.insert('tasks', t.toRow());
+    _changed();
+    return taskById(t.id) ?? t;
   }
 
   Future<void> updateTask(Task t, Map<String, dynamic> patch) async {
     t.updatedAt = DateTime.now();
-    notifyListeners();
-    await _guard(() => sb.from('tasks').update(patch).eq('id', t.id));
-    if (patch.containsKey('reminder_at') || patch.containsKey('done')) _syncReminders();
+    if (demo) return notifyListeners();
+    _core!.update('tasks', t.id, patch);
+    _changed();
   }
 
   Future<void> toggleDone(Task t) {
@@ -331,39 +583,50 @@ class AppStore extends ChangeNotifier {
   }
 
   Future<void> deleteTask(Task t) async {
-    tasks.remove(t);
-    steps.removeWhere((s) => s.taskId == t.id);
-    notifyListeners();
-    await _guard(() => sb.from('tasks').delete().eq('id', t.id));
-    _syncReminders();
+    if (demo) {
+      tasks.remove(t);
+      steps.removeWhere((s) => s.taskId == t.id);
+      return notifyListeners();
+    }
+    _core!.delete('tasks', t.id);
+    _changed();
   }
 
   Future<void> restoreTask(Task t) async {
-    tasks.add(t);
-    notifyListeners();
-    await _guard(() => sb.from('tasks').insert(t.toInsert()));
+    if (demo) {
+      tasks.add(t);
+      return notifyListeners();
+    }
+    if (listById(t.listId) == null) return;
+    _core!.insert('tasks', t.toRow());
+    _changed();
   }
 
   // ---------------------------------------------------------------- steps
   Future<void> addStep(Task t, String title) async {
-    final s = TaskStep(id: newId(), taskId: t.id, title: title.trim());
-    steps.add(s);
-    notifyListeners();
-    await _guard(() => sb.from('task_steps').insert({
-          'id': s.id, 'task_id': t.id, 'list_id': t.listId, 'title': s.title, 'position': s.position,
-        }));
+    final s = TaskStep(id: newId(), taskId: t.id, listId: t.listId, title: title.trim());
+    if (demo) {
+      steps.add(s);
+      return notifyListeners();
+    }
+    _core!.insert('task_steps', s.toRow());
+    _changed();
   }
 
   Future<void> toggleStep(TaskStep s) async {
     s.done = !s.done;
-    notifyListeners();
-    await _guard(() => sb.from('task_steps').update({'done': s.done}).eq('id', s.id));
+    if (demo) return notifyListeners();
+    _core!.update('task_steps', s.id, {'done': s.done});
+    _changed();
   }
 
   Future<void> deleteStep(TaskStep s) async {
-    steps.remove(s);
-    notifyListeners();
-    await _guard(() => sb.from('task_steps').delete().eq('id', s.id));
+    if (demo) {
+      steps.remove(s);
+      return notifyListeners();
+    }
+    _core!.delete('task_steps', s.id);
+    _changed();
   }
 
   // ---------------------------------------------------------------- friends
@@ -372,6 +635,7 @@ class AppStore extends ChangeNotifier {
     final nick = nickname.trim().replaceFirst('@', '');
     if (nick.isEmpty) return 'Введите никнейм';
     if (demo) return 'Заявка отправлена @$nick';
+    if (!online) return offlineText('отправить заявку в друзья');
     try {
       final r = await sb.rpc('send_friend_request', params: {'p_nickname': nick});
       _schedule();
@@ -389,28 +653,44 @@ class AppStore extends ChangeNotifier {
     } on PostgrestException catch (e) {
       return humanError(e.message);
     } catch (e) {
+      _checkOnline();
       return humanError(e.toString());
     }
   }
 
-  Future<void> respond(FriendRequest r, bool accept) async {
-    incoming.remove(r);
-    if (accept) friends.add(r.from);
-    notifyListeners();
-    await _guard(() => sb.rpc('respond_friend_request', params: {'p_request': r.id, 'p_accept': accept}));
+  Future<void> _rpc(String fn, Map<String, dynamic> params) async {
+    try {
+      await sb.rpc(fn, params: params);
+    } catch (e) {
+      _messages.add(humanError(e.toString()));
+      if (classifyError(e) == FailKind.network) _checkOnline();
+    }
     _schedule();
   }
 
+  Future<void> respond(FriendRequest r, bool accept) async {
+    if (!_needOnline(accept ? 'принять заявку' : 'отклонить заявку')) return;
+    incoming.remove(r);
+    if (accept) friends.add(r.from);
+    notifyListeners();
+    if (demo) return;
+    await _rpc('respond_friend_request', {'p_request': r.id, 'p_accept': accept});
+  }
+
   Future<void> cancelRequest(FriendRequest r) async {
+    if (!_needOnline('отменить заявку')) return;
     outgoing.remove(r);
     notifyListeners();
-    await _guard(() => sb.rpc('cancel_friend_request', params: {'p_request': r.id}));
+    if (demo) return;
+    await _rpc('cancel_friend_request', {'p_request': r.id});
   }
 
   Future<void> removeFriend(Profile p) async {
+    if (!_needOnline('удалить из друзей')) return;
     friends.removeWhere((f) => f.id == p.id);
     notifyListeners();
-    await _guard(() => sb.rpc('remove_friend', params: {'p_friend': p.id}));
+    if (demo) return;
+    await _rpc('remove_friend', {'p_friend': p.id});
   }
 
   // ---------------------------------------------------------------- profile
@@ -421,25 +701,29 @@ class AppStore extends ChangeNotifier {
     if (color != null) patch['avatar_color'] = color;
     if (emoji != null) patch['avatar_emoji'] = emoji.isEmpty ? null : emoji;
     if (demo || me == null) return null;
+    if (!online) return offlineText('изменить профиль');
     try {
       await sb.from('profiles').update(patch).eq('id', uid!);
-      await refresh();
+      await sync();
       return null;
     } on PostgrestException catch (e) {
       return humanError(e.message);
+    } catch (e) {
+      return humanError(e.toString());
     }
   }
 
   /// Загрузить фото-аватар (JPEG, уже обрезанный до квадрата 512px)
   Future<String?> uploadAvatar(Uint8List jpeg) async {
     if (demo || uid == null) return null;
+    if (!online) return offlineText('сменить фото');
     try {
       final path = '$uid/avatar.jpg';
       await sb.storage.from('avatars').uploadBinary(path, jpeg,
           fileOptions: const FileOptions(upsert: true, contentType: 'image/jpeg', cacheControl: '3600'));
       final url = '${sb.storage.from('avatars').getPublicUrl(path)}?v=${DateTime.now().millisecondsSinceEpoch}';
       await sb.from('profiles').update({'avatar_url': url}).eq('id', uid!);
-      await refresh();
+      await sync();
       return null;
     } on StorageException catch (e) {
       return e.message.contains('Bucket not found')
@@ -454,15 +738,18 @@ class AppStore extends ChangeNotifier {
 
   Future<String?> removeAvatar() async {
     if (demo || uid == null) return null;
+    if (!online) return offlineText('удалить фото');
     try {
       await sb.from('profiles').update({'avatar_url': null}).eq('id', uid!);
       try {
         await sb.storage.from('avatars').remove(['$uid/avatar.jpg']);
       } catch (_) {}
-      await refresh();
+      await sync();
       return null;
     } on PostgrestException catch (e) {
       return humanError(e.message);
+    } catch (e) {
+      return humanError(e.toString());
     }
   }
 
@@ -475,6 +762,7 @@ class AppStore extends ChangeNotifier {
           .where((p) => p.nickname.toLowerCase().startsWith(nick.toLowerCase()))
           .toList();
     }
+    if (!online) return [];
     try {
       final esc = nick.replaceAll(r'\', r'\\').replaceAll('%', r'\%').replaceAll('_', r'\_');
       final rows = await sb.from('profiles').select().ilike('nickname', '$esc%').neq('id', uid!).order('nickname').limit(12);
@@ -568,6 +856,16 @@ class AppStore extends ChangeNotifier {
     ];
     outgoing = [];
     loaded = true;
+    notifyListeners();
+  }
+
+  /// Демо офлайн-режима для скриншотов
+  void demoOfflineMode() {
+    forceOffline = true;
+    final ids = tasks.where((t) => t.listId == 'l1').take(2).map((t) => t.id).toList();
+    _demoPending
+      ..clear()
+      ..addAll([...ids, 'l1']);
     notifyListeners();
   }
 

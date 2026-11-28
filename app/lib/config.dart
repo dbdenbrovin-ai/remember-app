@@ -7,5 +7,5 @@ class AppConfig {
       defaultValue: 'sb_publishable_hA0hQZpR3vFKoXqSIhcasw_b6o1szkS');
   static const appName = 'Remember!';
   static const tagline = 'Планируйте. Делитесь. Помните главное.';
-  static const version = '1.0.0';
+  // Версия приложения берётся из pubspec.yaml через package_info_plus (см. О приложении)
 }

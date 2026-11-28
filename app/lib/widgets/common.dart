@@ -36,10 +36,13 @@ Future<void> saveThemeMode(ThemeMode m) async {
 
 // ------------------------------------------------------------ avatar
 class Avatar extends StatelessWidget {
-  const Avatar(this.p, {super.key, this.size = 40, this.ring = false});
+  const Avatar(this.p, {super.key, this.size = 40, this.ring = false, this.zoomable = false});
   final Profile? p;
   final double size;
   final bool ring;
+
+  /// Нажатие открывает аватар на весь экран с масштабированием
+  final bool zoomable;
 
   Widget _fallback(BuildContext context, Color c) {
     final emoji = p?.avatarEmoji;
@@ -80,7 +83,7 @@ class Avatar extends StatelessWidget {
             );
       inner = ClipOval(child: SizedBox(width: size, height: size, child: img));
     }
-    return Container(
+    final box = Container(
       width: size,
       height: size,
       decoration: BoxDecoration(
@@ -90,7 +93,193 @@ class Avatar extends StatelessWidget {
       ),
       child: ring ? ClipOval(child: inner) : inner,
     );
+    if (!zoomable || p == null) return box;
+    return GestureDetector(onTap: () => showAvatarViewer(context, p!), child: box);
   }
+}
+
+/// Аватар на весь экран: щипок — масштаб, перетаскивание, двойной тап — приблизить.
+Future<void> showAvatarViewer(BuildContext context, Profile p) {
+  return Navigator.of(context).push(PageRouteBuilder<void>(
+    opaque: false,
+    barrierColor: Colors.black.withValues(alpha: 0.92),
+    transitionDuration: const Duration(milliseconds: 220),
+    pageBuilder: (c, a, _) => FadeTransition(opacity: a, child: _AvatarViewer(p)),
+  ));
+}
+
+class _AvatarViewer extends StatefulWidget {
+  const _AvatarViewer(this.p);
+  final Profile p;
+  @override
+  State<_AvatarViewer> createState() => _AvatarViewerState();
+}
+
+class _AvatarViewerState extends State<_AvatarViewer> with SingleTickerProviderStateMixin {
+  final _ctl = TransformationController();
+  late final AnimationController _anim = AnimationController(vsync: this, duration: const Duration(milliseconds: 220));
+  Animation<Matrix4>? _tween;
+  TapDownDetails? _tap;
+
+  @override
+  void initState() {
+    super.initState();
+    _anim.addListener(() => _ctl.value = _tween!.value);
+  }
+
+  @override
+  void dispose() {
+    _anim.dispose();
+    _ctl.dispose();
+    super.dispose();
+  }
+
+  void _doubleTap() {
+    final zoomed = _ctl.value.getMaxScaleOnAxis() > 1.05;
+    Matrix4 end;
+    if (zoomed) {
+      end = Matrix4.identity();
+    } else {
+      final pos = _tap?.localPosition ?? Offset.zero;
+      end = Matrix4.identity()
+        ..translateByDouble(-pos.dx * 1.5, -pos.dy * 1.5, 0, 1)
+        ..scaleByDouble(2.5, 2.5, 1, 1);
+    }
+    _tween = Matrix4Tween(begin: _ctl.value, end: end).animate(CurvedAnimation(parent: _anim, curve: Curves.easeOutCubic));
+    _anim.forward(from: 0);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.p;
+    final side = MediaQuery.sizeOf(context).shortestSide - 32;
+    final url = p.avatarUrl;
+    Widget pic;
+    if (url == null) {
+      pic = Avatar(p, size: side * 0.7);
+    } else {
+      final full = url.startsWith('file:')
+          ? Image.file(File(url.substring(5)), fit: BoxFit.contain)
+          : Image.network(url, fit: BoxFit.contain,
+              errorBuilder: (_, _, _) => Avatar(Profile(id: p.id, nickname: p.nickname, displayName: p.displayName,
+                  avatarColor: p.avatarColor, avatarEmoji: p.avatarEmoji), size: side * 0.7),
+              loadingBuilder: (c, child, prog) => prog == null
+                  ? child
+                  : const Center(child: CircularProgressIndicator(color: Colors.white)));
+      pic = ClipRRect(borderRadius: BorderRadius.circular(24), child: SizedBox(width: side, height: side, child: full));
+    }
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      body: Stack(children: [
+        Positioned.fill(
+          child: GestureDetector(
+            onTap: () => Navigator.pop(context),
+            onDoubleTapDown: (d) => _tap = d,
+            onDoubleTap: _doubleTap,
+            child: InteractiveViewer(
+              transformationController: _ctl,
+              minScale: 1,
+              maxScale: 5,
+              child: Center(child: GestureDetector(onTap: () {}, onDoubleTapDown: (d) => _tap = d, onDoubleTap: _doubleTap, child: pic)),
+            ),
+          ),
+        ),
+        SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(8, 4, 16, 0),
+            child: Row(children: [
+              IconButton(
+                onPressed: () => Navigator.pop(context),
+                icon: const Icon(Icons.close_rounded, color: Colors.white, size: 28),
+              ),
+              const SizedBox(width: 4),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  UserName(p, style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w800)),
+                  Text('@${p.nickname}', style: TextStyle(color: Colors.white.withValues(alpha: 0.7), fontWeight: FontWeight.w600)),
+                ]),
+              ),
+            ]),
+          ),
+        ),
+      ]),
+    );
+  }
+}
+
+// ------------------------------------------------------------ offline
+/// Метка «ещё не отправлено на сервер»
+class PendingMark extends StatelessWidget {
+  const PendingMark({super.key, this.size = 15});
+  final double size;
+  @override
+  Widget build(BuildContext context) => Tooltip(
+        message: 'Сохранено на телефоне, отправится, когда появится интернет',
+        child: Icon(Icons.cloud_upload_outlined, size: size, color: RC.primary.withValues(alpha: 0.75)),
+      );
+}
+
+/// Тонкая полоска сверху: «Нет интернета» / «Синхронизация…». Оборачивает весь интерфейс.
+class OfflineBanner extends StatelessWidget {
+  const OfflineBanner({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final scope = context.dependOnInheritedWidgetOfExactType<AppScope>();
+    final s = scope?.notifier;
+    final mq = MediaQuery.of(context);
+    final signedIn = s != null && (s.demo ? s.forceOffline : s.uid != null);
+    final offline = signedIn && (s.demo ? s.forceOffline : !s.online);
+    final syncingPending = signedIn && !offline && s.syncing && s.pendingCount > 0;
+    final show = offline || syncingPending;
+    final n = s?.pendingCount ?? 0;
+    final text = offline
+        ? (n > 0
+            ? 'Нет интернета · $n ${plural(n, 'изменение', 'изменения', 'изменений')} ждут отправки'
+            : 'Нет интернета · всё сохраняется на телефоне')
+        : 'Синхронизация…';
+    final bar = 26.0;
+    return Material(
+      color: offline ? (context.isDark ? const Color(0xFF2E2A45) : const Color(0xFFE9E5FF)) : RC.primary.withValues(alpha: 0.12),
+      child: Column(children: [
+        AnimatedContainer(
+          duration: const Duration(milliseconds: 280),
+          curve: Curves.easeOutCubic,
+          height: show ? mq.padding.top + bar : 0,
+          padding: EdgeInsets.only(top: mq.padding.top),
+          child: ClipRect(
+            child: show
+                ? Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                    Icon(offline ? Icons.cloud_off_rounded : Icons.sync_rounded, size: 15, color: RC.primary),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(text,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700,
+                              color: context.isDark ? const Color(0xFFCFC8FF) : const Color(0xFF4B3FB0))),
+                    ),
+                  ])
+                : const SizedBox.shrink(),
+          ),
+        ),
+        Expanded(
+          child: MediaQuery(
+            data: show ? mq.removePadding(removeTop: true) : mq,
+            child: child,
+          ),
+        ),
+      ]),
+    );
+  }
+}
+
+String plural(int n, String one, String few, String many) {
+  final m10 = n % 10, m100 = n % 100;
+  if (m10 == 1 && m100 != 11) return one;
+  if (m10 >= 2 && m10 <= 4 && (m100 < 10 || m100 >= 20)) return few;
+  return many;
 }
 
 /// Галочка подтверждённого пользователя (лавандово-фиолетовая, как у X/Telegram)
@@ -384,10 +573,3 @@ String humanDate(DateTime d) {
 
 String humanDateTime(DateTime d) =>
     '${humanDate(d)}, ${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
-
-String plural(int n, String one, String few, String many) {
-  final m10 = n % 10, m100 = n % 100;
-  if (m10 == 1 && m100 != 11) return one;
-  if (m10 >= 2 && m10 <= 4 && (m100 < 10 || m100 >= 20)) return few;
-  return many;
-}

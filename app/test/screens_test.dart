@@ -16,6 +16,10 @@ import 'package:remember/screens/welcome.dart';
 import 'package:remember/screens/auth.dart';
 import 'package:remember/store.dart';
 import 'package:remember/widgets/common.dart';
+import 'package:remember/avatar_picker.dart';
+import 'package:remember/updater.dart';
+import 'package:image/image.dart' as img;
+import 'package:package_info_plus/package_info_plus.dart';
 
 Future<void> _font(String family, List<String> files) async {
   final l = FontLoader(family);
@@ -36,13 +40,14 @@ void main() {
   setUpAll(loadFonts);
 
   Future<void> shot(WidgetTester tester, String name, Widget home,
-      {bool dark = false, Future<void> Function(WidgetTester)? act}) async {
+      {bool dark = false, Future<void> Function(WidgetTester)? act, void Function(AppStore)? setup}) async {
     tester.view.physicalSize = const Size(1080, 2340);
     tester.view.devicePixelRatio = 2.75;
     tester.view.padding = const FakeViewPadding(top: 26 * 2.75, bottom: 12 * 2.75);
     addTearDown(tester.view.reset);
     await saveThemeModeForTest(dark ? ThemeMode.dark : ThemeMode.light);
     final store = AppStore(demo: true)..loadDemo();
+    setup?.call(store);
     await tester.runAsync(() async {
       await tester.pumpWidget(RememberApp(store: store, home: home));
       for (final el in find.byType(Image).evaluate()) {
@@ -84,6 +89,46 @@ void main() {
       }));
   testWidgets('14 dark home', (t) => shot(t, '14_dark_my_lists', const HomeShell(), dark: true));
   testWidgets('15 dark list', (t) => shot(t, '15_dark_list', const ListScreen(listId: 'l6'), dark: true));
+
+  // ---------------- v1.2
+  testWidgets('16 offline home', (t) => shot(t, '16_offline_home', const HomeShell(), setup: (s) => s.demoOfflineMode()));
+  testWidgets('17 offline list', (t) => shot(t, '17_offline_list', const ListScreen(listId: 'l1'), setup: (s) => s.demoOfflineMode()));
+  testWidgets('18 avatar crop', (t) async {
+    const path = String.fromEnvironment('DEMO_AVATAR');
+    final bytes = File(path.isEmpty ? '/workspace/remember-app/test-assets/anya.jpg' : path).readAsBytesSync();
+    final im = img.decodeImage(bytes)!;
+    await shot(t, '18_avatar_crop', AvatarCropScreen(bytes: bytes, width: im.width, height: im.height));
+  });
+  testWidgets('19 avatar viewer', (t) => shot(t, '19_avatar_viewer', const FriendsScreen(), act: (t) async {
+        final ctx = t.element(find.byType(FriendsScreen));
+        final s = AppScope.read(ctx);
+        showAvatarViewer(ctx, s.friends.firstWhere((f) => f.avatarUrl != null, orElse: () => s.friends.first));
+        await t.pump(const Duration(seconds: 1));
+      }));
+  testWidgets('20 update dialog', (t) => shot(t, '20_update_dialog', const HomeShell(initialTab: 3), act: (t) async {
+        final ctx = t.element(find.byType(ProfileTab));
+        showUpdateDialog(
+            ctx,
+            ReleaseInfo(
+                tag: 'v1.3.0',
+                notes: '- Офлайн-режим стал быстрее\n- Новые темы списков\n- Исправления ошибок',
+                apkUrl: 'https://example.invalid/Remember.apk',
+                apkSize: 64400000,
+                page: null),
+            '1.2.0');
+        await t.pump(const Duration(seconds: 1));
+      }));
+  testWidgets('21 about', (t) async {
+    PackageInfo.setMockInitialValues(
+        appName: 'Remember!', packageName: 'app.remember.todo', version: '1.2.0', buildNumber: '3', buildSignature: '');
+    Updater.debugForceSupported = true;
+    await shot(t, '21_about', const HomeShell(initialTab: 3), act: (t) async {
+      showAbout(t.element(find.byType(ProfileTab)));
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 200)));
+      await t.pump(const Duration(seconds: 1));
+    });
+    Updater.debugForceSupported = false;
+  });
 }
 
 Future<void> saveThemeModeForTest(ThemeMode m) async => themeMode.value = m;

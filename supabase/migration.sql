@@ -397,3 +397,46 @@ update public.profiles set verified = true where lower(nickname::text) = 'mih';
 
 notify pgrst, 'reload schema';
 -- Готово (v1.1).
+
+-- =====================================================================
+-- v1.2 — офлайн-режим (можно выполнять повторно)
+-- Приложение создаёт строки со своими UUID и присылает updated_at момента
+-- правки. Конфликты: «последняя запись побеждает» (last-write-wins).
+-- =====================================================================
+alter table public.task_steps add column if not exists updated_at timestamptz not null default now();
+
+create or replace function public.touch_updated_at() returns trigger language plpgsql as $$
+begin
+  if tg_op = 'INSERT' then
+    -- время клиента принимаем, но не из будущего (защита от неверных часов)
+    if new.updated_at is null or new.updated_at > now() + interval '5 minutes' then
+      new.updated_at := now();
+    end if;
+    return new;
+  end if;
+  if new.updated_at is not null and new.updated_at is distinct from old.updated_at then
+    -- офлайн-правка со своим временем: если на сервере уже есть более
+    -- поздняя правка — эта проигрывает и молча пропускается
+    if new.updated_at < old.updated_at - interval '2 seconds' then
+      return null;
+    end if;
+    new.updated_at := least(greatest(new.updated_at, old.updated_at), now() + interval '5 minutes');
+  else
+    new.updated_at := now();
+  end if;
+  return new;
+end $$;
+
+drop trigger if exists tasks_touch on public.tasks;
+create trigger tasks_touch before insert or update on public.tasks
+  for each row execute function public.touch_updated_at();
+drop trigger if exists lists_touch on public.lists;
+create trigger lists_touch before insert or update on public.lists
+  for each row execute function public.touch_updated_at();
+drop trigger if exists steps_touch on public.task_steps;
+create trigger steps_touch before insert or update on public.task_steps
+  for each row execute function public.touch_updated_at();
+
+create index if not exists tasks_updated_idx on public.tasks(updated_at);
+
+notify pgrst, 'reload schema';
