@@ -35,7 +35,7 @@ class ProfileTab extends StatelessWidget {
         );
     return SafeArea(
       bottom: false,
-      child: ListView(padding: const EdgeInsets.fromLTRB(18, 12, 18, 120), children: [
+      child: ListView(padding: EdgeInsets.fromLTRB(18, 12, 18, MediaQuery.paddingOf(context).bottom + 24), children: [
         Text('Профиль', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: context.ink)),
         const SizedBox(height: 18),
         Center(

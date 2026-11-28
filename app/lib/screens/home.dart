@@ -88,11 +88,23 @@ class HomeShellState extends State<HomeShell> {
   }
 }
 
+/// Нижняя навигация. Высота фиксированная, системный отступ (жесты / кнопки,
+/// edge-to-edge) добавляется ОДИН раз снаружи, вся ячейка вкладки нажимается.
 class _BottomBar extends StatelessWidget {
   const _BottomBar({required this.index, required this.onTap, required this.badge});
   final int index;
   final ValueChanged<int> onTap;
   final int badge;
+
+  static const barHeight = 66.0;
+
+  /// Нижний отступ под системную навигацию: максимум из viewPadding и зоны
+  /// системных жестов (на realme/ColorOS viewPadding бывает 0 при жестах).
+  static double systemBottom(MediaQueryData mq) {
+    final gesture = mq.systemGestureInsets.bottom.clamp(0.0, 48.0);
+    return mq.viewPadding.bottom > gesture ? mq.viewPadding.bottom : gesture;
+  }
+
   @override
   Widget build(BuildContext context) {
     const items = [
@@ -101,45 +113,86 @@ class _BottomBar extends StatelessWidget {
       (Icons.notifications_none_rounded, 'Уведомления'),
       (Icons.person_outline_rounded, 'Профиль'),
     ];
-    return Container(
-      margin: EdgeInsets.fromLTRB(14, 0, 14, 10 + MediaQuery.of(context).padding.bottom * 0.4),
-      height: 68,
-      decoration: BoxDecoration(
-        color: context.card.withValues(alpha: context.isDark ? 0.95 : 0.97),
-        borderRadius: BorderRadius.circular(24),
-        boxShadow: [BoxShadow(color: RC.primary.withValues(alpha: context.isDark ? 0.0 : 0.12), blurRadius: 24, offset: const Offset(0, 8))],
-      ),
-      child: SafeArea(
-        top: false,
-        minimum: EdgeInsets.zero,
-        child: Row(children: [
-          for (var i = 0; i < items.length; i++)
-            Expanded(
-              child: InkWell(
-                borderRadius: BorderRadius.circular(20),
-                onTap: () => onTap(i),
-                child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                  AnimatedContainer(
-                    duration: const Duration(milliseconds: 250),
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: index == i ? RC.primary.withValues(alpha: 0.12) : Colors.transparent,
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    child: Badge2(
-                      count: i == 2 ? badge : 0,
-                      child: Icon(items[i].$1, color: index == i ? RC.primary : context.muted, size: 24),
+    final mq = MediaQuery.of(context);
+    final bottom = systemBottom(mq);
+    return MediaQuery.withClampedTextScaling(
+      maxScaleFactor: 1.2,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(14, 0, 14, 8 + bottom),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(24),
+            boxShadow: [BoxShadow(color: RC.primary.withValues(alpha: context.isDark ? 0.0 : 0.12), blurRadius: 24, offset: const Offset(0, 8))],
+          ),
+          child: Material(
+            color: context.card.withValues(alpha: context.isDark ? 0.95 : 0.97),
+            borderRadius: BorderRadius.circular(24),
+            clipBehavior: Clip.antiAlias,
+            child: SizedBox(
+              height: barHeight,
+              child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                for (var i = 0; i < items.length; i++)
+                  Expanded(
+                    child: Semantics(
+                      button: true,
+                      selected: index == i,
+                      label: items[i].$2,
+                      child: InkWell(
+                        key: ValueKey('nav-$i'),
+                        onTap: () => onTap(i),
+                        child: _NavCell(
+                          icon: items[i].$1,
+                          label: items[i].$2,
+                          selected: index == i,
+                          badge: i == 2 ? badge : 0,
+                        ),
+                      ),
                     ),
                   ),
-                  const SizedBox(height: 2),
-                  Text(items[i].$2,
-                      style: TextStyle(fontSize: 11.5, fontWeight: index == i ? FontWeight.w800 : FontWeight.w600,
-                          color: index == i ? RC.primary : context.muted)),
-                ]),
-              ),
+              ]),
             ),
-        ]),
+          ),
+        ),
       ),
+    );
+  }
+}
+
+class _NavCell extends StatelessWidget {
+  const _NavCell({required this.icon, required this.label, required this.selected, required this.badge});
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final int badge;
+  @override
+  Widget build(BuildContext context) {
+    final color = selected ? RC.primary : context.muted;
+    return SizedBox.expand(
+      child: Column(mainAxisAlignment: MainAxisAlignment.center, mainAxisSize: MainAxisSize.max, children: [
+        AnimatedContainer(
+          duration: const Duration(milliseconds: 250),
+          height: 32,
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: selected ? RC.primary.withValues(alpha: 0.12) : Colors.transparent,
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Badge2(count: badge, child: Icon(icon, color: color, size: 24)),
+        ),
+        const SizedBox(height: 3),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 2),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(label,
+                maxLines: 1,
+                softWrap: false,
+                textHeightBehavior: const TextHeightBehavior(applyHeightToFirstAscent: false, applyHeightToLastDescent: false),
+                style: TextStyle(fontSize: 11.5, height: 1.15, fontWeight: selected ? FontWeight.w800 : FontWeight.w600, color: color)),
+          ),
+        ),
+      ]),
     );
   }
 }
@@ -159,7 +212,7 @@ class ListsTab extends StatelessWidget {
       child: RefreshIndicator(
         onRefresh: s.refresh,
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(18, 4, 18, 120),
+          padding: EdgeInsets.fromLTRB(18, 4, 18, MediaQuery.paddingOf(context).bottom + 84),
           children: [
             Row(children: [
               IconButton(onPressed: onMenu, icon: const Icon(Icons.menu_rounded, size: 28)),
@@ -173,7 +226,25 @@ class ListsTab extends StatelessWidget {
             if (!s.loaded)
               const Padding(padding: EdgeInsets.only(top: 80), child: Center(child: CircularProgressIndicator()))
             else ...[
-              _FavCard(count: s.smartCount(SmartList.important)),
+              _SmartCard(
+                smart: SmartList.important,
+                title: 'Избранное',
+                icon: Icons.star_rounded,
+                count: s.smartCount(SmartList.important),
+                bg: RC.peach,
+                bgDark: const Color(0xFF3A2C3A),
+                ink: RC.peachInk,
+              ),
+              const SizedBox(height: 10),
+              _SmartCard(
+                smart: SmartList.myDay,
+                title: 'Мой день',
+                icon: Icons.wb_sunny_rounded,
+                count: s.smartCount(SmartList.myDay),
+                bg: const Color(0xFFFFF3D1),
+                bgDark: const Color(0xFF3A3424),
+                ink: const Color(0xFFE39A12),
+              ),
               const SizedBox(height: 14),
               SoftCard(
                 padding: const EdgeInsets.symmetric(vertical: 6),
@@ -214,27 +285,33 @@ class ListsTab extends StatelessWidget {
   }
 }
 
-class _FavCard extends StatelessWidget {
-  const _FavCard({required this.count});
+/// Карточка умного списка на главной (Избранное, Мой день)
+class _SmartCard extends StatelessWidget {
+  const _SmartCard({required this.smart, required this.title, required this.icon, required this.count,
+      required this.bg, required this.bgDark, required this.ink});
+  final SmartList smart;
+  final String title;
+  final IconData icon;
   final int count;
+  final Color bg, bgDark, ink;
   @override
   Widget build(BuildContext context) {
     return SoftCard(
-      color: context.isDark ? const Color(0xFF3A2C3A) : RC.peach,
-      onTap: () => openSmart(context, SmartList.important),
+      color: context.isDark ? bgDark : bg,
+      onTap: () => openSmart(context, smart),
       padding: const EdgeInsets.fromLTRB(16, 14, 18, 14),
       child: Row(children: [
         Container(
           width: 44,
           height: 44,
           decoration: BoxDecoration(color: Colors.white.withValues(alpha: context.isDark ? 0.12 : 0.8), borderRadius: BorderRadius.circular(14)),
-          child: const Icon(Icons.star_rounded, color: RC.peachInk, size: 28),
+          child: Icon(icon, color: ink, size: 28),
         ),
         const SizedBox(width: 14),
-        Expanded(child: Text('Избранное', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: context.ink))),
-        Text('$count', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: RC.peachInk)),
+        Expanded(child: Text(title, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: context.ink))),
+        Text('$count', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: ink)),
         const SizedBox(width: 6),
-        const Icon(Icons.chevron_right_rounded, color: RC.peachInk),
+        Icon(Icons.chevron_right_rounded, color: ink),
       ]),
     );
   }

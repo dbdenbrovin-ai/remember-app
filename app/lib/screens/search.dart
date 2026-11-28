@@ -27,7 +27,7 @@ class _SearchTabState extends State<SearchTab> {
           ..sort((a, b) => (a.done ? 1 : 0) - (b.done ? 1 : 0));
     return SafeArea(
       bottom: false,
-      child: ListView(padding: const EdgeInsets.fromLTRB(18, 12, 18, 120), children: [
+      child: ListView(padding: EdgeInsets.fromLTRB(18, 12, 18, MediaQuery.paddingOf(context).bottom + 24), children: [
         Text('Поиск', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: context.ink)),
         const SizedBox(height: 14),
         TextField(

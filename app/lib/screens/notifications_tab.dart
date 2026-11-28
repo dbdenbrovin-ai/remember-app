@@ -86,7 +86,7 @@ class NotificationsTab extends StatelessWidget {
       bottom: false,
       child: RefreshIndicator(
         onRefresh: s.refresh,
-        child: ListView(padding: const EdgeInsets.fromLTRB(18, 12, 18, 120), children: [
+        child: ListView(padding: EdgeInsets.fromLTRB(18, 12, 18, MediaQuery.paddingOf(context).bottom + 24), children: [
           Text('Уведомления', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: context.ink)),
           const SizedBox(height: 16),
           if (empty)

@@ -46,3 +46,7 @@ dist/
 *.swp
 .pub-cache/
 .pub/
+
+# скриншоты рендерятся тестами локально
+screenshots/
+**/test/failures/
