@@ -54,11 +54,16 @@ jobs:
 
       - name: Publish IPA in GitHub Release
         if: github.event_name == 'push'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ github.ref_name }}
-          name: Remember! ${{ github.ref_name }}
-          body_path: out/notes.md
-          files: out/Remember.ipa
-          make_latest: 'false'
-          fail_on_unmatched_files: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in $(seq 1 40); do
+            if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+              gh release upload "${GITHUB_REF_NAME}" out/Remember.ipa --clobber
+              exit 0
+            fi
+            echo "Waiting for Android Release (${attempt}/40)..."
+            sleep 15
+          done
+          echo "Android workflow did not create release ${GITHUB_REF_NAME} in time"
+          exit 1
