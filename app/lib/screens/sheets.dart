@@ -301,8 +301,7 @@ class _MembersSheet extends StatelessWidget {
           ListTile(
             contentPadding: const EdgeInsets.symmetric(horizontal: 4),
             leading: Avatar(m.profile, size: 42),
-            title: Text(m.profile.id == s.uid ? '${m.profile.displayName} (вы)' : m.profile.displayName,
-                style: const TextStyle(fontWeight: FontWeight.w700)),
+            title: UserName(m.profile, suffix: m.profile.id == s.uid ? ' (вы)' : '', style: const TextStyle(fontWeight: FontWeight.w700)),
             subtitle: Text('@${m.profile.nickname}${m.role == 'owner' ? ' · владелец' : ''}'),
             trailing: isOwner && m.role != 'owner'
                 ? IconButton(
@@ -330,7 +329,7 @@ class _MembersSheet extends StatelessWidget {
               ListTile(
                 contentPadding: const EdgeInsets.symmetric(horizontal: 4),
                 leading: Avatar(f, size: 42),
-                title: Text(f.displayName, style: const TextStyle(fontWeight: FontWeight.w700)),
+                title: UserName(f, style: const TextStyle(fontWeight: FontWeight.w700)),
                 subtitle: Text('@${f.nickname}'),
                 trailing: FilledButton.tonal(onPressed: () => s.addMember(list, f), child: const Text('Добавить')),
               ),

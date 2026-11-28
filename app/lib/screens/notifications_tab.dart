@@ -27,10 +27,8 @@ class RequestCard extends StatelessWidget {
             const SizedBox(width: 12),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text.rich(TextSpan(children: [
-                  TextSpan(text: r.from.displayName, style: const TextStyle(fontWeight: FontWeight.w800)),
-                  const TextSpan(text: ' хочет добавить вас в друзья'),
-                ]), style: TextStyle(fontSize: 15, color: context.ink)),
+                UserName(r.from, style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800, color: context.ink)),
+                Text('хочет добавить вас в друзья', style: TextStyle(fontSize: 14, color: context.ink)),
                 const SizedBox(height: 2),
                 Text('@${r.from.nickname} · ${ago(r.createdAt)}', style: TextStyle(color: context.muted, fontSize: 12.5)),
               ]),
@@ -149,7 +147,7 @@ class NotificationsTab extends StatelessWidget {
                 for (final r in s.outgoing)
                   ListTile(
                     leading: Avatar(r.to, size: 40),
-                    title: Text(r.to.displayName, style: const TextStyle(fontWeight: FontWeight.w800)),
+                    title: UserName(r.to, style: const TextStyle(fontWeight: FontWeight.w800)),
                     subtitle: Text('@${r.to.nickname} · ждём ответа'),
                     trailing: TextButton(onPressed: () => s.cancelRequest(r), child: const Text('Отменить')),
                   ),

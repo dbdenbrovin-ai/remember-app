@@ -332,7 +332,7 @@ class SmartDrawer extends StatelessWidget {
               const SizedBox(width: 12),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(s.me?.displayName ?? '', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: context.ink)),
+                  UserName(s.me, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: context.ink)),
                   Text(s.email, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: context.muted, fontSize: 13)),
                 ]),
               ),

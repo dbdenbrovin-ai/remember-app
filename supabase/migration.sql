@@ -337,3 +337,63 @@ end $$;
 
 notify pgrst, 'reload schema';
 -- Готово.
+
+-- =====================================================================
+--  v1.1 — галочка подтверждения (verified) и фото-аватарки (avatar_url)
+-- =====================================================================
+alter table public.profiles add column if not exists verified   boolean not null default false;
+alter table public.profiles add column if not exists avatar_url text;
+
+-- Клиент не может сам поставить себе галочку или подменить id:
+-- изменять verified может только postgres / service_role (SQL Editor, админка).
+create or replace function public.profiles_guard() returns trigger
+language plpgsql set search_path = public as $$
+begin
+  if current_user not in ('postgres', 'service_role', 'supabase_admin') then
+    new.verified := old.verified;
+    new.id := old.id;
+    new.created_at := old.created_at;
+  end if;
+  if new.avatar_url is not null and length(new.avatar_url) > 1000 then
+    raise exception 'avatar_url_too_long';
+  end if;
+  return new;
+end $$;
+drop trigger if exists profiles_guard on public.profiles;
+create trigger profiles_guard before update on public.profiles
+  for each row execute function public.profiles_guard();
+
+-- Второй замок: обновлять можно только эти колонки
+revoke update on public.profiles from authenticated, anon;
+grant update (display_name, nickname, avatar_color, avatar_emoji, avatar_url) on public.profiles to authenticated;
+
+-- Права для service_role (серверные проверки/админка; в приложение этот ключ не попадает)
+grant usage on schema public to service_role;
+grant all on all tables in schema public to service_role;
+grant execute on all functions in schema public to service_role;
+
+-- ---------- Storage: публичный бакет avatars ----------
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('avatars', 'avatars', true, 2097152, array['image/jpeg', 'image/png', 'image/webp'])
+on conflict (id) do update set public = true,
+  file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
+
+drop policy if exists "avatars_public_read" on storage.objects;
+create policy "avatars_public_read" on storage.objects for select
+  using (bucket_id = 'avatars');
+drop policy if exists "avatars_owner_insert" on storage.objects;
+create policy "avatars_owner_insert" on storage.objects for insert to authenticated
+  with check (bucket_id = 'avatars' and (storage.foldername(name))[1] = auth.uid()::text);
+drop policy if exists "avatars_owner_update" on storage.objects;
+create policy "avatars_owner_update" on storage.objects for update to authenticated
+  using (bucket_id = 'avatars' and (storage.foldername(name))[1] = auth.uid()::text)
+  with check (bucket_id = 'avatars' and (storage.foldername(name))[1] = auth.uid()::text);
+drop policy if exists "avatars_owner_delete" on storage.objects;
+create policy "avatars_owner_delete" on storage.objects for delete to authenticated
+  using (bucket_id = 'avatars' and (storage.foldername(name))[1] = auth.uid()::text);
+
+-- ---------- Галочка для mih ----------
+update public.profiles set verified = true where lower(nickname::text) = 'mih';
+
+notify pgrst, 'reload schema';
+-- Готово (v1.1).

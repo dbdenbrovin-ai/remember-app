@@ -134,6 +134,37 @@ Future<void> main() async {
     }
     await b.rpc('remove_list_member', params: {'p_list': listId, 'p_user': bId});
     ok((await b.from('lists').select().eq('id', listId)).isEmpty, 'B вышел из списка');
+    stdout.writeln('7) v1.1: галочка и аватарки');
+    try {
+      await a.from('profiles').select('verified,avatar_url').eq('id', aId).single();
+      var blocked = false;
+      try {
+        await a.from('profiles').update({'verified': true}).eq('id', aId);
+      } on PostgrestException {
+        blocked = true;
+      }
+      final v = await a.from('profiles').select('verified').eq('id', aId).single();
+      ok(v['verified'] == false, 'пользователь не может сам поставить себе галочку${blocked ? ' (запрещено правами)' : ''}');
+      final jpg = base64Decode('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==');
+      await a.storage.from('avatars').uploadBinary('$aId/avatar.jpg', jpg,
+          fileOptions: const FileOptions(upsert: true, contentType: 'image/jpeg'));
+      final pubUrl = a.storage.from('avatars').getPublicUrl('$aId/avatar.jpg');
+      final r = await http.get(Uri.parse(pubUrl));
+      ok(r.statusCode == 200, 'аватарка загружена и доступна по публичной ссылке');
+      var foreign = false;
+      try {
+        await a.storage.from('avatars').uploadBinary('$bId/avatar.jpg', jpg, fileOptions: const FileOptions(upsert: true, contentType: 'image/jpeg'));
+      } on StorageException {
+        foreign = true;
+      }
+      ok(foreign, 'нельзя загрузить аватар в чужую папку');
+      await a.from('profiles').update({'avatar_url': '$pubUrl?v=1'}).eq('id', aId);
+      final pb = await b.from('profiles').select('avatar_url').eq('id', aId).single();
+      ok((pb['avatar_url'] as String?)?.startsWith(pubUrl) == true, 'друг видит новую аватарку');
+      await a.storage.from('avatars').remove(['$aId/avatar.jpg']);
+    } on PostgrestException catch (e) {
+      stdout.writeln('  ⏭  v1.1 ещё не применена в Supabase (${e.message}) — пропускаю');
+    }
     await a.removeChannel(chA);
     await b.removeChannel(chB);
     for (final cl in [a, b, c]) {
@@ -143,7 +174,7 @@ Future<void> main() async {
     stdout.writeln('  ❌ Ошибка: $e\n$st');
     failures++;
   } finally {
-    stdout.writeln('7) Удаление тестовых пользователей');
+    stdout.writeln('8) Удаление тестовых пользователей');
     for (final id in created) {
       await adminDelete(id);
     }

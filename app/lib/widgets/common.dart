@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models.dart';
@@ -39,9 +40,8 @@ class Avatar extends StatelessWidget {
   final Profile? p;
   final double size;
   final bool ring;
-  @override
-  Widget build(BuildContext context) {
-    final c = hexColor(p?.avatarColor ?? '#5B6CF0');
+
+  Widget _fallback(BuildContext context, Color c) {
     final emoji = p?.avatarEmoji;
     return Container(
       width: size,
@@ -50,8 +50,6 @@ class Avatar extends StatelessWidget {
         shape: BoxShape.circle,
         gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
             colors: [Color.lerp(c, Colors.white, 0.25)!, c]),
-        border: ring ? Border.all(color: context.card, width: size * 0.07) : null,
-        boxShadow: [BoxShadow(color: c.withValues(alpha: 0.25), blurRadius: size * 0.2, offset: Offset(0, size * 0.06))],
       ),
       alignment: Alignment.center,
       child: emoji != null && emoji.isNotEmpty
@@ -59,6 +57,76 @@ class Avatar extends StatelessWidget {
           : Text(p?.initials ?? '?',
               style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: size * 0.38)),
     );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = hexColor(p?.avatarColor ?? '#5B6CF0');
+    final url = p?.avatarUrl;
+    Widget inner = _fallback(context, c);
+    if (url != null && url.isNotEmpty) {
+      final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 2;
+      final img = url.startsWith('file:')
+          ? Image.file(File(url.substring(5)), width: size, height: size, fit: BoxFit.cover)
+          : Image.network(
+              url,
+              width: size,
+              height: size,
+              fit: BoxFit.cover,
+              cacheWidth: (size * dpr).round(),
+              gaplessPlayback: true,
+              errorBuilder: (_, _, _) => _fallback(context, c),
+              loadingBuilder: (ctx, child, prog) => prog == null ? child : _fallback(ctx, c),
+            );
+      inner = ClipOval(child: SizedBox(width: size, height: size, child: img));
+    }
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        border: ring ? Border.all(color: context.card, width: size * 0.07) : null,
+        boxShadow: [BoxShadow(color: c.withValues(alpha: 0.25), blurRadius: size * 0.2, offset: Offset(0, size * 0.06))],
+      ),
+      child: ring ? ClipOval(child: inner) : inner,
+    );
+  }
+}
+
+/// Галочка подтверждённого пользователя (лавандово-фиолетовая, как у X/Telegram)
+class VerifiedBadge extends StatelessWidget {
+  const VerifiedBadge({super.key, this.size = 18});
+  final double size;
+  @override
+  Widget build(BuildContext context) => Tooltip(
+        message: 'Подтверждённый пользователь',
+        child: ShaderMask(
+          blendMode: BlendMode.srcIn,
+          shaderCallback: (r) => const LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFF8FA2FF), Color(0xFF7B5CF0)],
+          ).createShader(r),
+          child: Icon(Icons.verified_rounded, size: size, color: Colors.white),
+        ),
+      );
+}
+
+/// Имя пользователя + галочка, если подтверждён
+class UserName extends StatelessWidget {
+  const UserName(this.p, {super.key, this.style, this.suffix = '', this.badgeSize});
+  final Profile? p;
+  final TextStyle? style;
+  final String suffix;
+  final double? badgeSize;
+  @override
+  Widget build(BuildContext context) {
+    final st = DefaultTextStyle.of(context).style.merge(style);
+    final fs = st.fontSize ?? 16;
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      Flexible(child: Text('${p?.displayName ?? ''}$suffix', maxLines: 1, overflow: TextOverflow.ellipsis, style: style)),
+      if (p?.verified == true) ...[SizedBox(width: fs * 0.25), VerifiedBadge(size: badgeSize ?? fs * 1.05)],
+    ]);
   }
 }
 

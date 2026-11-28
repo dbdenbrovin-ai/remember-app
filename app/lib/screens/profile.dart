@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../avatar_picker.dart';
 import '../config.dart';
 import '../models.dart';
 import '../notifications.dart';
@@ -36,7 +38,8 @@ class ProfileTab extends StatelessWidget {
         const SizedBox(height: 18),
         Center(
           child: GestureDetector(
-            onTap: () => Navigator.of(context).push(softRoute(const EditProfileScreen())),
+            onTap: () => showAvatarMenu(context,
+                onEditPreset: () => Navigator.of(context).push(softRoute(const EditProfileScreen()))),
             child: Stack(clipBehavior: Clip.none, children: [
               Avatar(me, size: 104),
               Positioned(
@@ -46,14 +49,14 @@ class ProfileTab extends StatelessWidget {
                   padding: const EdgeInsets.all(7),
                   decoration: BoxDecoration(gradient: RC.gradient, shape: BoxShape.circle,
                       border: Border.all(color: context.card, width: 3)),
-                  child: const Icon(Icons.edit_rounded, color: Colors.white, size: 16),
+                  child: const Icon(Icons.photo_camera_rounded, color: Colors.white, size: 16),
                 ),
               ),
             ]),
           ),
         ),
         const SizedBox(height: 12),
-        Center(child: Text(me?.displayName ?? '', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: context.ink))),
+        Center(child: UserName(me, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: context.ink))),
         Center(child: Text(s.email, style: TextStyle(color: context.muted, fontWeight: FontWeight.w600))),
         if (me != null)
           Center(
@@ -197,14 +200,35 @@ class FriendsScreen extends StatefulWidget {
 class _FriendsScreenState extends State<FriendsScreen> {
   final _nick = TextEditingController();
   bool busy = false;
+  List<Profile> _found = [];
+  Timer? _deb;
 
-  Future<void> _send() async {
-    if (_nick.text.trim().isEmpty) return;
+  void _onType(String v) {
+    _deb?.cancel();
+    _deb = Timer(const Duration(milliseconds: 350), () async {
+      final r = await context.storeRead.searchPeople(v);
+      if (mounted && _nick.text == v) setState(() => _found = r);
+    });
+  }
+
+  @override
+  void dispose() {
+    _deb?.cancel();
+    _nick.dispose();
+    super.dispose();
+  }
+
+  Future<void> _send([String? nick]) async {
+    final n = nick ?? _nick.text;
+    if (n.trim().isEmpty) return;
     setState(() => busy = true);
-    final r = await context.storeRead.sendFriendRequest(_nick.text);
+    final r = await context.storeRead.sendFriendRequest(n);
     if (!mounted) return;
     setState(() => busy = false);
-    if (!r.startsWith('Ошибка') && !r.contains('не найден') && !r.contains('Нельзя')) _nick.clear();
+    if (!r.startsWith('Ошибка') && !r.contains('не найден') && !r.contains('Нельзя')) {
+      _nick.clear();
+      _found = [];
+    }
     context.toast(r);
   }
 
@@ -226,6 +250,7 @@ class _FriendsScreenState extends State<FriendsScreen> {
                 child: TextField(
                   controller: _nick,
                   autocorrect: false,
+                  onChanged: _onType,
                   onSubmitted: (_) => _send(),
                   decoration: const InputDecoration(hintText: 'никнейм', prefixIcon: Icon(Icons.alternate_email_rounded)),
                 ),
@@ -236,7 +261,7 @@ class _FriendsScreenState extends State<FriendsScreen> {
                 child: FilledButton(
                   style: FilledButton.styleFrom(backgroundColor: RC.primary,
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16))),
-                  onPressed: busy ? null : _send,
+                  onPressed: busy ? null : () => _send(),
                   child: busy
                       ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
                       : const Icon(Icons.send_rounded),
@@ -245,6 +270,26 @@ class _FriendsScreenState extends State<FriendsScreen> {
             ]),
           ]),
         ),
+        if (_found.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          _hdr(context, 'Найдено по нику'),
+          SoftCard(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Column(children: [
+              for (final p in _found)
+                ListTile(
+                  leading: Avatar(p, size: 42),
+                  title: UserName(p, style: const TextStyle(fontWeight: FontWeight.w800)),
+                  subtitle: Text('@${p.nickname}'),
+                  trailing: s.friends.any((f) => f.id == p.id)
+                      ? Text('В друзьях', style: TextStyle(color: context.muted, fontWeight: FontWeight.w700))
+                      : s.outgoing.any((r) => r.to.id == p.id)
+                          ? Text('Заявка отправлена', style: TextStyle(color: context.muted, fontWeight: FontWeight.w700))
+                          : FilledButton.tonal(onPressed: busy ? null : () => _send(p.nickname), child: const Text('Добавить')),
+                ),
+            ]),
+          ),
+        ],
         const SizedBox(height: 16),
         if (s.incoming.isNotEmpty) ...[
           _hdr(context, 'Входящие заявки'),
@@ -258,7 +303,7 @@ class _FriendsScreenState extends State<FriendsScreen> {
               for (final r in s.outgoing)
                 ListTile(
                   leading: Avatar(r.to, size: 40),
-                  title: Text(r.to.displayName, style: const TextStyle(fontWeight: FontWeight.w800)),
+                  title: UserName(r.to, style: const TextStyle(fontWeight: FontWeight.w800)),
                   subtitle: Text('@${r.to.nickname}'),
                   trailing: TextButton(onPressed: () => s.cancelRequest(r), child: const Text('Отменить')),
                 ),
@@ -281,7 +326,7 @@ class _FriendsScreenState extends State<FriendsScreen> {
               for (final f in s.friends)
                 ListTile(
                   leading: Avatar(f, size: 42),
-                  title: Text(f.displayName, style: const TextStyle(fontWeight: FontWeight.w800)),
+                  title: UserName(f, style: const TextStyle(fontWeight: FontWeight.w800)),
                   subtitle: Text('@${f.nickname}'),
                   trailing: PopupMenuButton<String>(
                     icon: Icon(Icons.more_horiz_rounded, color: context.muted),
@@ -384,10 +429,34 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final cur = context.store.me;
     final preview = Profile(id: 'x', nickname: _nick.text, displayName: _name.text.isEmpty ? '?' : _name.text,
-        avatarColor: color, avatarEmoji: emoji.isEmpty ? null : emoji);
+        avatarColor: color, avatarEmoji: emoji.isEmpty ? null : emoji, avatarUrl: cur?.avatarUrl, verified: cur?.verified ?? false);
     return _SubPage(title: 'Настройки профиля', children: [
-      Center(child: Avatar(preview, size: 104)),
+      Center(
+        child: GestureDetector(
+          onTap: () => showAvatarMenu(context),
+          child: Stack(clipBehavior: Clip.none, children: [
+            Avatar(preview, size: 104),
+            Positioned(
+              right: 0,
+              bottom: 2,
+              child: Container(
+                padding: const EdgeInsets.all(7),
+                decoration: BoxDecoration(gradient: RC.gradient, shape: BoxShape.circle, border: Border.all(color: context.card, width: 3)),
+                child: const Icon(Icons.photo_camera_rounded, color: Colors.white, size: 16),
+              ),
+            ),
+          ]),
+        ),
+      ),
+      if (preview.avatarUrl != null)
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Center(
+              child: Text('Цвет и значок видны, если удалить фото',
+                  style: TextStyle(color: context.muted, fontSize: 12.5, fontWeight: FontWeight.w600))),
+        ),
       const SizedBox(height: 18),
       _hdr(context, 'Имя'),
       TextField(controller: _name, onChanged: (_) => setState(() {}), decoration: const InputDecoration(hintText: 'Ваше имя')),

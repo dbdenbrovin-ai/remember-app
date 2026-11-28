@@ -24,14 +24,18 @@ class Profile {
   final String displayName;
   final String avatarColor;
   final String? avatarEmoji;
+  final String? avatarUrl;
+  final bool verified;
   Profile({required this.id, required this.nickname, required this.displayName,
-      this.avatarColor = '#5B6CF0', this.avatarEmoji});
+      this.avatarColor = '#5B6CF0', this.avatarEmoji, this.avatarUrl, this.verified = false});
   factory Profile.fromJson(Map<String, dynamic> j) => Profile(
         id: j['id'],
         nickname: j['nickname'] ?? '',
         displayName: (j['display_name'] as String?)?.isNotEmpty == true ? j['display_name'] : (j['nickname'] ?? ''),
         avatarColor: j['avatar_color'] ?? '#5B6CF0',
         avatarEmoji: j['avatar_emoji'],
+        avatarUrl: (j['avatar_url'] as String?)?.isNotEmpty == true ? j['avatar_url'] : null,
+        verified: j['verified'] == true,
       );
   String get initials {
     final p = displayName.trim().split(RegExp(r'\s+')).where((e) => e.isNotEmpty).toList();

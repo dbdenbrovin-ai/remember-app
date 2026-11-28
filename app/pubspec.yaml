@@ -14,6 +14,8 @@ dependencies:
   flutter_localizations:
     sdk: flutter
   flutter_timezone: ^5.1.1
+  image: ^4.13.1
+  image_picker: ^1.2.4
   intl: ^0.20.3
   material_ui: ^1.1.0
   shared_preferences: ^2.5.6

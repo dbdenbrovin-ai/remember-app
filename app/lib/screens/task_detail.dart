@@ -263,7 +263,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
           for (final m in members)
             ListTile(
               leading: Avatar(m.profile, size: 38),
-              title: Text(m.profile.id == s.uid ? 'Мне' : m.profile.displayName, style: const TextStyle(fontWeight: FontWeight.w700)),
+              title: m.profile.id == s.uid ? const Text('Мне', style: TextStyle(fontWeight: FontWeight.w700)) : UserName(m.profile, style: const TextStyle(fontWeight: FontWeight.w700)),
               subtitle: Text('@${m.profile.nickname}'),
               trailing: t.assignedTo == m.profile.id ? const Icon(Icons.check_rounded, color: RC.primary) : null,
               onTap: () => Navigator.pop(c, m.profile.id),

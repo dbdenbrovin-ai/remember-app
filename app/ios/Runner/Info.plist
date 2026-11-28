@@ -26,6 +26,10 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Remember! нужен доступ к фото, чтобы вы могли выбрать аватарку.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Remember! нужен доступ к камере, чтобы сделать фото для аватарки.</string>
 	<key>NSUserNotificationsUsageDescription</key>
 	<string>Remember! sends reminders about your tasks and shared lists.</string>
 	<key>UIBackgroundModes</key>

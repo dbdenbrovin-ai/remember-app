@@ -253,7 +253,7 @@ class _CreateListScreenState extends State<CreateListScreen> {
                   setState(() {});
                 },
                 secondary: Avatar(f, size: 40),
-                title: Text(f.displayName, style: const TextStyle(fontWeight: FontWeight.w700)),
+                title: UserName(f, style: const TextStyle(fontWeight: FontWeight.w700)),
                 subtitle: Text('@${f.nickname}'),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
               ),

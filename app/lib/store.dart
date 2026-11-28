@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'models.dart';
@@ -429,6 +430,60 @@ class AppStore extends ChangeNotifier {
     }
   }
 
+  /// Загрузить фото-аватар (JPEG, уже обрезанный до квадрата 512px)
+  Future<String?> uploadAvatar(Uint8List jpeg) async {
+    if (demo || uid == null) return null;
+    try {
+      final path = '$uid/avatar.jpg';
+      await sb.storage.from('avatars').uploadBinary(path, jpeg,
+          fileOptions: const FileOptions(upsert: true, contentType: 'image/jpeg', cacheControl: '3600'));
+      final url = '${sb.storage.from('avatars').getPublicUrl(path)}?v=${DateTime.now().millisecondsSinceEpoch}';
+      await sb.from('profiles').update({'avatar_url': url}).eq('id', uid!);
+      await refresh();
+      return null;
+    } on StorageException catch (e) {
+      return e.message.contains('Bucket not found')
+          ? 'Хранилище аватарок не настроено — выполните обновлённый SQL в Supabase'
+          : 'Не удалось загрузить фото: ${e.message}';
+    } on PostgrestException catch (e) {
+      return humanError(e.message);
+    } catch (e) {
+      return humanError(e.toString());
+    }
+  }
+
+  Future<String?> removeAvatar() async {
+    if (demo || uid == null) return null;
+    try {
+      await sb.from('profiles').update({'avatar_url': null}).eq('id', uid!);
+      try {
+        await sb.storage.from('avatars').remove(['$uid/avatar.jpg']);
+      } catch (_) {}
+      await refresh();
+      return null;
+    } on PostgrestException catch (e) {
+      return humanError(e.message);
+    }
+  }
+
+  /// Поиск людей по нику (для добавления в друзья)
+  Future<List<Profile>> searchPeople(String q) async {
+    final nick = q.trim().replaceFirst('@', '');
+    if (nick.length < 2) return [];
+    if (demo) {
+      return [...friends, ...incoming.map((r) => r.from)]
+          .where((p) => p.nickname.toLowerCase().startsWith(nick.toLowerCase()))
+          .toList();
+    }
+    try {
+      final esc = nick.replaceAll(r'\', r'\\').replaceAll('%', r'\%').replaceAll('_', r'\_');
+      final rows = await sb.from('profiles').select().ilike('nickname', '$esc%').neq('id', uid!).order('nickname').limit(12);
+      return (rows as List).map((e) => Profile.fromJson(e)).toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
   void _syncReminders() {
     if (demo) return;
     Reminders.instance.sync(tasks.where((t) => t.assignedTo == null || t.assignedTo == uid).toList(), lists);
@@ -438,9 +493,10 @@ class AppStore extends ChangeNotifier {
   /// Демо-данные (для скриншотов/офлайн-превью)
   void loadDemo() {
     _demoUid = 'me';
-    _demoEmail = 'misha@remember.app';
-    me = Profile(id: 'me', nickname: 'misha', displayName: 'Миша', avatarColor: '#5B6CF0', avatarEmoji: '🦊');
-    final anya = Profile(id: 'anya', nickname: 'anya', displayName: 'Аня', avatarColor: '#F06C9B');
+    _demoEmail = 'mih@remember.app';
+    me = Profile(id: 'me', nickname: 'mih', displayName: 'Миша', avatarColor: '#5B6CF0', avatarEmoji: '🦊', verified: true);
+    final anya = Profile(id: 'anya', nickname: 'anya', displayName: 'Аня', avatarColor: '#F06C9B',
+        avatarUrl: const String.fromEnvironment('DEMO_AVATAR').isEmpty ? null : 'file:${const String.fromEnvironment('DEMO_AVATAR')}');
     final mama = Profile(id: 'mama', nickname: 'mama', displayName: 'Мама', avatarColor: '#F2B84B');
     final dima = Profile(id: 'dima', nickname: 'dima_k', displayName: 'Дима', avatarColor: '#3EBFA6');
     final katya = Profile(id: 'katya', nickname: 'katya', displayName: 'Катя', avatarColor: '#9B6CF0');
