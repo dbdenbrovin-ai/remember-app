@@ -92,6 +92,7 @@ void main() {
 
   // ---------------- v1.2
   testWidgets('16 offline home', (t) => shot(t, '16_offline_home', const HomeShell(), setup: (s) => s.demoOfflineMode()));
+  testWidgets('22 server down', (t) => shot(t, '22_server_down_home', const HomeShell(), setup: (s) => s.demoServerDownMode()));
   testWidgets('17 offline list', (t) => shot(t, '17_offline_list', const ListScreen(listId: 'l1'), setup: (s) => s.demoOfflineMode()));
   testWidgets('18 avatar crop', (t) async {
     const path = String.fromEnvironment('DEMO_AVATAR');

@@ -8,6 +8,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'config.dart';
 import 'models.dart';
 import 'notifications.dart';
+import 'sync/connection.dart';
 import 'sync/sqlite_db.dart';
 import 'sync/supabase_remote.dart';
 import 'sync/sync_core.dart';
@@ -37,11 +38,16 @@ class AppStore extends ChangeNotifier {
   bool loaded = false;
 
   /// Есть ли связь с сервером (не просто Wi‑Fi/мобильная сеть, а реальный ответ Supabase).
-  bool online = true;
+  NetState net = NetState.online;
+  bool get online => net == NetState.online;
+
+  /// Интернет есть, но сервер не отвечает
+  bool get serverDown => net == NetState.serverDown;
   bool syncing = false;
 
   /// Только для демо/скриншотов: показать офлайн-режим
   bool forceOffline = false;
+  bool forceServerDown = false;
   DateTime? lastSyncedAt;
 
   final _messages = StreamController<String>.broadcast();
@@ -56,6 +62,9 @@ class AppStore extends ChangeNotifier {
   RealtimeChannel? _channel;
   Timer? _debounce;
   Timer? _probeTimer;
+  final _backoff = Backoff();
+  bool _deviceNet = true;
+  Future<void>? _checking;
   StreamSubscription<List<ConnectivityResult>>? _connSub;
   AppLifecycleListener? _life;
   bool _syncing = false;
@@ -91,9 +100,11 @@ class AppStore extends ChangeNotifier {
       _rebuild();
     }
     _connSub ??= Connectivity().onConnectivityChanged.listen((r) {
-      if (r.isEmpty || r.every((x) => x == ConnectivityResult.none)) {
-        _setOnline(false);
+      _deviceNet = !(r.isEmpty || r.every((x) => x == ConnectivityResult.none));
+      if (!_deviceNet) {
+        _setNet(NetState.noInternet);
       } else {
+        _backoff.reset();
         _checkOnline();
       }
     });
@@ -125,7 +136,8 @@ class AppStore extends ChangeNotifier {
     incoming = [];
     outgoing = [];
     loaded = false;
-    online = true;
+    net = NetState.online;
+    _backoff.reset();
     notifyListeners();
   }
 
@@ -139,7 +151,7 @@ class AppStore extends ChangeNotifier {
   }
 
   // ---------------------------------------------------------------- connectivity
-  Future<bool> _probe() async {
+  Future<ServerProbe> _probe() async {
     final c = HttpClient()..connectionTimeout = const Duration(seconds: 6);
     try {
       final req = await c.getUrl(Uri.parse('${AppConfig.supabaseUrl}/auth/v1/health')).timeout(const Duration(seconds: 7));
@@ -147,24 +159,59 @@ class AppStore extends ChangeNotifier {
       final resp = await req.close().timeout(const Duration(seconds: 8));
       await resp.drain<void>();
       final date = resp.headers.value('date');
-      if (date != null) {
+      if (date != null && resp.statusCode < 500) {
         final off = HttpDate.parse(date).difference(DateTime.now());
         // точность заголовка Date — 1 секунда; мелкий шум не учитываем
         _clockOffset = off.inSeconds.abs() >= 3 ? off : Duration.zero;
       }
-      return resp.statusCode < 500;
+      return probeFromStatus(resp.statusCode);
+    } on TimeoutException {
+      return ServerProbe.timeout;
     } catch (_) {
-      return false;
+      return ServerProbe.error;
     } finally {
       c.close(force: true);
     }
   }
 
-  Future<void> _checkOnline() async {
-    if (demo || uid == null) return;
-    final ok = await _probe();
-    if (!ok) {
-      _setOnline(false);
+  /// Открывается ли вообще интернет (не наш сервер): generate_204 / Cloudflare.
+  Future<bool> _internetReachable() async {
+    Future<bool> hit(String url, int expect) async {
+      final c = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+      try {
+        final req = await c.getUrl(Uri.parse(url)).timeout(const Duration(seconds: 6));
+        final resp = await req.close().timeout(const Duration(seconds: 6));
+        await resp.drain<void>();
+        return resp.statusCode == expect;
+      } catch (_) {
+        return false;
+      } finally {
+        c.close(force: true);
+      }
+    }
+
+    final r = await Future.wait([
+      hit('https://www.google.com/generate_204', 204),
+      hit('https://cp.cloudflare.com/generate_204', 204),
+    ]);
+    return r.any((x) => x);
+  }
+
+  /// Проверить связь (без параллельных проверок).
+  Future<void> _checkOnline() {
+    if (demo || uid == null) return Future.value();
+    return _checking ??= _doCheck().whenComplete(() => _checking = null);
+  }
+
+  Future<void> _doCheck() async {
+    final sp = await _probe();
+    final state = classifyConnection(
+      server: sp,
+      deviceHasNetwork: _deviceNet,
+      internetReachable: sp == ServerProbe.ok ? true : (_deviceNet && await _internetReachable()),
+    );
+    if (state != NetState.online) {
+      _setNet(state);
       if (!loaded) {
         loaded = true;
         notifyListeners();
@@ -172,20 +219,31 @@ class AppStore extends ChangeNotifier {
       return;
     }
     final was = online;
-    _setOnline(true);
+    _setNet(NetState.online);
     if (_channel == null || !was) _subscribe();
     await sync();
   }
 
-  void _setOnline(bool v) {
-    if (v) {
-      _probeTimer?.cancel();
-      _probeTimer = null;
-    } else {
-      _probeTimer ??= Timer.periodic(const Duration(seconds: 15), (_) => _checkOnline());
+  /// Связь пропала во время запроса — выясняем, что именно (интернет или сервер).
+  void _connectionLost() {
+    if (online) {
+      // пока проверка не закончилась — сразу переходим в офлайн, причину уточнит _checkOnline
+      _setNet(_deviceNet ? NetState.serverDown : NetState.noInternet, check: false);
     }
-    if (online == v) return;
-    online = v;
+    _checkOnline();
+  }
+
+  void _setNet(NetState v, {bool check = true}) {
+    _probeTimer?.cancel();
+    _probeTimer = null;
+    if (v == NetState.online) {
+      _backoff.reset();
+    } else if (check) {
+      // повтор: при «сервер не отвечает» — 5, 10, 20, 40, 60 с…; без интернета — 15 с
+      _probeTimer = Timer(_backoff.next(v), () => _checkOnline());
+    }
+    if (net == v) return;
+    net = v;
     notifyListeners();
   }
 
@@ -241,17 +299,17 @@ class AppStore extends ChangeNotifier {
         _messages.add('Не удалось сохранить изменение на сервере: ${humanError(e)}');
       }
       if (r.stoppedOffline) {
-        _setOnline(false);
+        _connectionLost();
         return;
       }
       await _pull(core);
       if (!identical(core, _core)) return;
       lastSyncedAt = DateTime.now();
-      _setOnline(true);
+      _setNet(NetState.online);
     } catch (e) {
       debugPrint('sync error: $e');
       if (classifyError(e) == FailKind.network) {
-        _setOnline(false);
+        _connectionLost();
       } else {
         _messages.add(humanError(e.toString()));
       }
@@ -339,11 +397,16 @@ class AppStore extends ChangeNotifier {
   /// Для действий, которым нужен сервер (друзья, приглашения, профиль).
   bool _needOnline(String action) {
     if (demo || online) return true;
-    _messages.add(offlineText(action));
+    _messages.add(offlineMsg(action));
     return false;
   }
 
   static String offlineText(String action) => 'Нет интернета — $action можно, когда он появится 🌐';
+  static String serverDownText(String action) =>
+      'Нет подключения к серверу — $action можно, когда он снова заработает. Изменения в списках сохраняются ⚠️';
+
+  /// Текст для действий, которым нужен сервер, с учётом причины
+  String offlineMsg(String action) => (demo ? forceServerDown : serverDown) ? serverDownText(action) : offlineText(action);
 
   static String humanError(String m) {
     if (m.contains('user_not_found')) return 'Пользователь с таким ником не найден';
@@ -635,7 +698,7 @@ class AppStore extends ChangeNotifier {
     final nick = nickname.trim().replaceFirst('@', '');
     if (nick.isEmpty) return 'Введите никнейм';
     if (demo) return 'Заявка отправлена @$nick';
-    if (!online) return offlineText('отправить заявку в друзья');
+    if (!online) return offlineMsg('отправить заявку в друзья');
     try {
       final r = await sb.rpc('send_friend_request', params: {'p_nickname': nick});
       _schedule();
@@ -701,7 +764,7 @@ class AppStore extends ChangeNotifier {
     if (color != null) patch['avatar_color'] = color;
     if (emoji != null) patch['avatar_emoji'] = emoji.isEmpty ? null : emoji;
     if (demo || me == null) return null;
-    if (!online) return offlineText('изменить профиль');
+    if (!online) return offlineMsg('изменить профиль');
     try {
       await sb.from('profiles').update(patch).eq('id', uid!);
       await sync();
@@ -716,7 +779,7 @@ class AppStore extends ChangeNotifier {
   /// Загрузить фото-аватар (JPEG, уже обрезанный до квадрата 512px)
   Future<String?> uploadAvatar(Uint8List jpeg) async {
     if (demo || uid == null) return null;
-    if (!online) return offlineText('сменить фото');
+    if (!online) return offlineMsg('сменить фото');
     try {
       final path = '$uid/avatar.jpg';
       await sb.storage.from('avatars').uploadBinary(path, jpeg,
@@ -738,7 +801,7 @@ class AppStore extends ChangeNotifier {
 
   Future<String?> removeAvatar() async {
     if (demo || uid == null) return null;
-    if (!online) return offlineText('удалить фото');
+    if (!online) return offlineMsg('удалить фото');
     try {
       await sb.from('profiles').update({'avatar_url': null}).eq('id', uid!);
       try {
@@ -862,10 +925,19 @@ class AppStore extends ChangeNotifier {
   /// Демо офлайн-режима для скриншотов
   void demoOfflineMode() {
     forceOffline = true;
+    forceServerDown = false;
     final ids = tasks.where((t) => t.listId == 'l1').take(2).map((t) => t.id).toList();
     _demoPending
       ..clear()
       ..addAll([...ids, 'l1']);
+    notifyListeners();
+  }
+
+  /// Демо «сервер не отвечает» для скриншотов
+  void demoServerDownMode() {
+    demoOfflineMode();
+    forceOffline = false;
+    forceServerDown = true;
     notifyListeners();
   }
 

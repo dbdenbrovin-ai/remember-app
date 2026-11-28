@@ -4,7 +4,6 @@ import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'screens/sheets.dart';
-import 'store.dart';
 import 'theme.dart';
 import 'widgets/common.dart';
 
@@ -331,7 +330,7 @@ Future<void> showAvatarMenu(BuildContext context, {VoidCallback? onEditPreset}) 
     return;
   }
   if (!s.online && !s.demo) {
-    context.toast(AppStore.offlineText('сменить фото'));
+    context.toast(s.offlineMsg('сменить фото'));
     return;
   }
   try {

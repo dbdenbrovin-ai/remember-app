@@ -215,13 +215,20 @@ class _AboutDialogState extends State<_AboutDialog> {
             textAlign: TextAlign.center, style: TextStyle(color: c.muted)),
         const SizedBox(height: 12),
         Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-          Icon(s.online && !s.forceOffline ? Icons.cloud_done_rounded : Icons.cloud_off_rounded, size: 16, color: RC.primary),
+          Icon(
+              (s.demo ? s.forceServerDown : s.serverDown)
+                  ? Icons.dns_rounded
+                  : (s.online && !s.forceOffline ? Icons.cloud_done_rounded : Icons.cloud_off_rounded),
+              size: 16,
+              color: RC.primary),
           const SizedBox(width: 6),
           Flexible(
             child: Text(
-              s.online && !s.forceOffline
-                  ? (s.pendingCount == 0 ? 'Всё синхронизировано' : 'Отправляем изменения: ${s.pendingCount}')
-                  : 'Офлайн · не отправлено: ${s.pendingCount}',
+              (s.demo ? s.forceServerDown : s.serverDown)
+                  ? 'Нет подключения к серверу · не отправлено: ${s.pendingCount}'
+                  : s.online && !s.forceOffline
+                      ? (s.pendingCount == 0 ? 'Всё синхронизировано' : 'Отправляем изменения: ${s.pendingCount}')
+                      : 'Офлайн · не отправлено: ${s.pendingCount}',
               style: TextStyle(color: c.muted, fontWeight: FontWeight.w700, fontSize: 13),
             ),
           ),

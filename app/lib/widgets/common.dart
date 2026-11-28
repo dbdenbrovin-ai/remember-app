@@ -229,19 +229,38 @@ class OfflineBanner extends StatelessWidget {
     final scope = context.dependOnInheritedWidgetOfExactType<AppScope>();
     final s = scope?.notifier;
     final mq = MediaQuery.of(context);
-    final signedIn = s != null && (s.demo ? s.forceOffline : s.uid != null);
-    final offline = signedIn && (s.demo ? s.forceOffline : !s.online);
+    final demoDown = s != null && s.demo && (s.forceOffline || s.forceServerDown);
+    final signedIn = s != null && (s.demo ? demoDown : s.uid != null);
+    final serverDown = signedIn && (s.demo ? s.forceServerDown : s.serverDown);
+    final offline = signedIn && (s.demo ? demoDown : !s.online);
     final syncingPending = signedIn && !offline && s.syncing && s.pendingCount > 0;
     final show = offline || syncingPending;
     final n = s?.pendingCount ?? 0;
-    final text = offline
-        ? (n > 0
-            ? 'Нет интернета · $n ${plural(n, 'изменение', 'изменения', 'изменений')} ждут отправки'
-            : 'Нет интернета · всё сохраняется на телефоне')
-        : 'Синхронизация…';
-    final bar = 26.0;
+    final pending = '$n ${plural(n, 'изменение', 'изменения', 'изменений')} ждут отправки';
+    final String text;
+    if (serverDown) {
+      text = n > 0 ? 'Нет подключения к серверу · $n в очереди' : 'Нет подключения к серверу · всё сохраняется';
+    } else if (offline) {
+      text = n > 0 ? 'Нет интернета · $pending' : 'Нет интернета · всё сохраняется на телефоне';
+    } else {
+      text = 'Синхронизация…';
+    }
+    final dark = context.isDark;
+    // «нет интернета» — лавандовая, «сервер не отвечает» — янтарная (заметнее)
+    final Color bg, fg;
+    if (serverDown) {
+      bg = dark ? const Color(0xFF4A2F12) : const Color(0xFFFFE2B8);
+      fg = dark ? const Color(0xFFFFC98A) : const Color(0xFF8A3D00);
+    } else if (offline) {
+      bg = dark ? const Color(0xFF2E2A45) : const Color(0xFFE9E5FF);
+      fg = dark ? const Color(0xFFCFC8FF) : const Color(0xFF4B3FB0);
+    } else {
+      bg = RC.primary.withValues(alpha: 0.12);
+      fg = dark ? const Color(0xFFCFC8FF) : const Color(0xFF4B3FB0);
+    }
+    const bar = 28.0;
     return Material(
-      color: offline ? (context.isDark ? const Color(0xFF2E2A45) : const Color(0xFFE9E5FF)) : RC.primary.withValues(alpha: 0.12),
+      color: bg,
       child: Column(children: [
         AnimatedContainer(
           duration: const Duration(milliseconds: 280),
@@ -250,17 +269,28 @@ class OfflineBanner extends StatelessWidget {
           padding: EdgeInsets.only(top: mq.padding.top),
           child: ClipRect(
             child: show
-                ? Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                    Icon(offline ? Icons.cloud_off_rounded : Icons.sync_rounded, size: 15, color: RC.primary),
-                    const SizedBox(width: 6),
-                    Flexible(
-                      child: Text(text,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700,
-                              color: context.isDark ? const Color(0xFFCFC8FF) : const Color(0xFF4B3FB0))),
+                ? MediaQuery.withClampedTextScaling(
+                    maxScaleFactor: 1.15,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                        Icon(
+                            serverDown
+                                ? Icons.dns_rounded
+                                : (offline ? Icons.cloud_off_rounded : Icons.sync_rounded),
+                            size: 15,
+                            color: serverDown ? fg : RC.primary),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(text,
+                              key: const ValueKey('net-banner'),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: fg)),
+                        ),
+                      ]),
                     ),
-                  ])
+                  )
                 : const SizedBox.shrink(),
           ),
         ),

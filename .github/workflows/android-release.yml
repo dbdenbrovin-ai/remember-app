@@ -69,7 +69,7 @@ jobs:
         working-directory: app
         run: |
           flutter pub get
-          flutter test test/sync_core_test.dart test/updater_test.dart
+          flutter test test/sync_core_test.dart test/updater_test.dart test/connection_test.dart
       - name: Сборка APK
         working-directory: app
         run: flutter build apk --release
