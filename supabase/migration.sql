@@ -518,7 +518,8 @@ begin
   if attempts >= 30 then raise exception 'friend_code_rate_limited'; end if;
   insert into public.friend_invite_code_attempts(user_id) values (me);
   select user_id into target from public.friend_invite_codes where code = p_code;
-  if target is null then raise exception 'friend_code_not_found'; end if;
+  -- Возвращаем статус, а не исключение: вставка попытки должна закоммититься.
+  if target is null then return 'friend_code_not_found'; end if;
   if target = me then raise exception 'cannot_add_self'; end if;
   if public.are_friends(me, target) then return 'already_friends'; end if;
   select id into rev from public.friend_requests

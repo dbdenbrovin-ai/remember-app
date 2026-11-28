@@ -713,6 +713,14 @@ class AppStore extends ChangeNotifier {
           : await sb.rpc('send_friend_request', params: {'p_nickname': nick});
       _schedule();
       switch (r as String) {
+        case 'friend_code_not_found':
+          return 'Пользователь с таким кодом не найден';
+        case 'friend_code_rate_limited':
+          return 'Слишком много попыток — попробуйте позже';
+        case 'invalid_friend_code':
+          return 'Код друга должен состоять из пяти цифр';
+        case 'cannot_add_self':
+          return 'Нельзя добавить себя в друзья 🙂';
         case 'sent':
           return isCode ? 'Заявка по коду отправлена ✉️' : 'Заявка отправлена @$nick ✉️';
         case 'accepted':

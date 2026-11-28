@@ -1,7 +1,7 @@
 name: remember
 description: "Remember! — общие списки задач с друзьями"
 publish_to: 'none'
-version: 1.4.0+5
+version: 1.4.1+6
 
 environment:
   sdk: ^3.14.0
