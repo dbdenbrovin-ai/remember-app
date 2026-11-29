@@ -311,7 +311,7 @@ create policy "members upload messenger attachments" on storage.objects for inse
 create policy "owners upload own profile media" on storage.objects for insert to authenticated with check (bucket_id='messenger-media' and (storage.foldername(name))[1]=auth.uid()::text);
 create policy "owners replace own profile media" on storage.objects for update to authenticated using (bucket_id='messenger-media' and (storage.foldername(name))[1]=auth.uid()::text) with check (bucket_id='messenger-media' and (storage.foldername(name))[1]=auth.uid()::text);
 
-do $
+do $$
 begin
   if not exists(select 1 from pg_publication_tables where pubname='supabase_realtime' and schemaname='public' and tablename='messenger_messages') then
     alter publication supabase_realtime add table public.messenger_messages;
@@ -319,4 +319,4 @@ begin
   if not exists(select 1 from pg_publication_tables where pubname='supabase_realtime' and schemaname='public' and tablename='messenger_conversations') then
     alter publication supabase_realtime add table public.messenger_conversations;
   end if;
-end $;
+end $$;
