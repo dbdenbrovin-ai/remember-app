@@ -27,7 +27,10 @@ jobs:
         env:
           SUPABASE_URL: https://vtvqlqbpcyckqxexirmo.supabase.co
           SUPABASE_PUBLISHABLE_KEY: sb_publishable_OAfXtuLPJgkXI3T7uBdYrw_qTYepaD7
-        run: flutter build ios --release --no-codesign --dart-define=SUPABASE_URL="$SUPABASE_URL" --dart-define=SUPABASE_PUBLISHABLE_KEY="$SUPABASE_PUBLISHABLE_KEY"
+        run: |
+          export CODE_SIGNING_ALLOWED=NO
+          export CODE_SIGNING_REQUIRED=NO
+          flutter build ios --release --no-codesign --dart-define=SUPABASE_URL="$SUPABASE_URL" --dart-define=SUPABASE_PUBLISHABLE_KEY="$SUPABASE_PUBLISHABLE_KEY"
       - name: Package unsigned IPA
         run: mkdir -p out/Payload && cp -R messenger/build/ios/iphoneos/Runner.app out/Payload/ && cd out && zip -qry Remember-msg-iOS-unsigned.ipa Payload
       - uses: actions/upload-artifact@v4

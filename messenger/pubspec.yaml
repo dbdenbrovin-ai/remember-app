@@ -1,7 +1,7 @@
 name: remember_msg
 description: Remember msg! — личный мессенджер
 publish_to: none
-version: 1.2.1+7
+version: 1.2.2+8
 environment:
   sdk: ^3.14.0
 dependencies:
