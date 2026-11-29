@@ -144,6 +144,7 @@ declare
 begin
   wanted := coalesce(nullif(new.raw_user_meta_data->>'username',''), 'user_' || substr(new.id::text,1,8));
   wanted := regexp_replace(lower(wanted), '[^a-z0-9_]', '', 'g');
+  if wanted='mihail' and lower(coalesce(new.email,''))<>'mih.brov@gmail.com' then wanted := 'user_' || substr(new.id::text,1,8); end if;
   if char_length(wanted) < 3 then wanted := 'user_' || substr(new.id::text,1,8); end if;
   loop
     code := lpad((floor(random()*100000))::int::text,5,'0');
