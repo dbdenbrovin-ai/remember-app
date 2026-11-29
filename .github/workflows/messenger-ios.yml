@@ -1,0 +1,49 @@
+name: Remember msg iOS IPA
+on:
+  push:
+    tags: ['messenger-v*']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  ipa:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.1
+          cache: true
+      - name: Flutter dependencies
+        working-directory: messenger
+        run: flutter pub get
+      - name: Install CocoaPods
+        working-directory: messenger/ios
+        run: pod install
+      - name: Build unsigned app
+        working-directory: messenger
+        env:
+          SUPABASE_URL: https://vtvqlqbpcyckqxexirmo.supabase.co
+          SUPABASE_PUBLISHABLE_KEY: sb_publishable_OAfXtuLPJgkXI3T7uBdYrw_qTYepaD7
+        run: flutter build ios --release --no-codesign --dart-define=SUPABASE_URL="$SUPABASE_URL" --dart-define=SUPABASE_PUBLISHABLE_KEY="$SUPABASE_PUBLISHABLE_KEY"
+      - name: Package unsigned IPA
+        run: mkdir -p out/Payload && cp -R messenger/build/ios/iphoneos/Runner.app out/Payload/ && cd out && zip -qry Remember-msg-iOS-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Remember-msg-iOS-unsigned
+          path: out/Remember-msg-iOS-unsigned.ipa
+      - name: Publish IPA in release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in $(seq 1 40); do
+            if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+              gh release upload "${GITHUB_REF_NAME}" out/Remember-msg-iOS-unsigned.ipa --clobber
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "Android release was not created"; exit 1
