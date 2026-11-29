@@ -20,11 +20,11 @@ flutter build apk --release
 flutter build ios --release --no-codesign
 ```
 
-Релиз запускается тегом `messenger-v1.0.0` (для следующих сборок увеличивайте версию в `pubspec.yaml`). GitHub Actions собирает Android и неподписанную iOS IPA. Для APK используются GitHub Secrets `ANDROID_KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD` из основного приложения, чтобы Android мог устанавливать обновления поверх предыдущей версии. iOS IPA неподписан и ставится через AltStore/Sideloadly; для App Store нужна подпись владельца Apple Developer.
+Релиз запускается тегом вида `messenger-v1.0.1` (для следующих сборок увеличивайте версию в `pubspec.yaml`). GitHub Actions собирает Android и неподписанную iOS IPA. Для APK используются GitHub Secrets `ANDROID_KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD` из основного приложения, чтобы Android мог устанавливать обновления поверх предыдущей версии. iOS IPA неподписан и ставится через AltStore/Sideloadly; для App Store нужна подпись владельца Apple Developer.
 
 ## Supabase
 
-Отдельный проект: `vtvqlqbpcyckqxexirmo` (EU West). Схема развёрнута миграциями `supabase/messenger.sql` и последующими исправлениями. Таблицы защищены RLS. Публикуемый ключ Supabase находится в приложении; секретный service-role ключ не используется.
+Отдельный проект: `vtvqlqbpcyckqxexirmo` (EU West). Итоговая схема задокументирована в `supabase/messenger.sql`. Таблицы защищены RLS. Публикуемый ключ Supabase находится в приложении; секретный service-role ключ не используется.
 
 Профиль администратора и подтверждённый бейдж активируются после подтверждения адреса `mih.brov@gmail.com`. Пароль не хранится в проекте. В Supabase Auth должен быть включён режим подтверждения почты.
 

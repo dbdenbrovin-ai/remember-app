@@ -1,7 +1,7 @@
 name: remember_msg
 description: Remember msg! — личный мессенджер
 publish_to: none
-version: 1.0.0+1
+version: 1.0.1+2
 environment:
   sdk: ^3.14.0
 dependencies:
@@ -13,7 +13,7 @@ dependencies:
   image: ^4.13.1
   intl: ^0.20.3
   crypto: ^3.0.6
-  share_plus: ^12.0.1
+  share_plus: ^13.3.1
   package_info_plus: ^10.2.2
 dev_dependencies:
   flutter_test:
