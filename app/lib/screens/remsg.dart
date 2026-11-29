@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../models.dart';
@@ -237,7 +237,7 @@ class _RemsgChatsPageState extends State<_RemsgChatsPage> {
         child: friends.isEmpty
             ? const Padding(padding: EdgeInsets.all(28), child: Text('Сначала добавьте друзей в Remember! — здесь появятся люди, с которыми можно начать чат.'))
             : ListView(shrinkWrap: true, children: [
-                const ListTile(title: Text('Новый чат', titleTextStyle: TextStyle(fontSize: 20, fontWeight: FontWeight.w800))),
+                const ListTile(title: Text('Новый чат')),
                 for (final friend in friends)
                   ListTile(
                     leading: CircleAvatar(child: Text(friend.initials)),
