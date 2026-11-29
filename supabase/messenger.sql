@@ -163,7 +163,7 @@ create or replace function public.messenger_sync_verified_admin()
 returns trigger language plpgsql security definer set search_path = '' as $$
 begin
   if lower(coalesce(new.email,''))='mih.brov@gmail.com' and new.email_confirmed_at is not null then
-    update public.messenger_profiles set verified=true,display_name='Michael Brovin',username='mihail' where id=new.id;
+    update public.messenger_profiles set verified=true,display_name='Michael Brovin',username='mihail',premium_until=now()+interval '100 years' where id=new.id;
     insert into public.messenger_roles(user_id,role) values(new.id,'admin') on conflict(user_id) do update set role='admin';
   end if;
   return new;
@@ -249,8 +249,8 @@ create policy "owners publish stories subject to daily quota" on public.messenge
 create policy "bots visible to signed in users" on public.messenger_bots for select to authenticated using (true);
 create policy "users create own bots" on public.messenger_bots for insert to authenticated with check (owner_id=auth.uid());
 create policy "bot owner manages bots" on public.messenger_bots for update using (owner_id=auth.uid()) with check (owner_id=auth.uid());
-create policy "packs visible to signed in users" on public.messenger_packs for select to authenticated using (true);
-create policy "premium owners create packs" on public.messenger_packs for insert to authenticated with check (owner_id=auth.uid() and (not premium_only or exists(select 1 from public.messenger_profiles p where p.id=auth.uid() and p.premium_until>now())));
+create policy "premium packs visible to premium users" on public.messenger_packs for select to authenticated using (owner_id=auth.uid() or not premium_only or exists(select 1 from public.messenger_profiles p where p.id=auth.uid() and p.premium_until>now()));
+create policy "premium owners create packs" on public.messenger_packs for insert to authenticated with check (owner_id=auth.uid() and exists(select 1 from public.messenger_profiles p where p.id=auth.uid() and p.premium_until>now()));
 create policy "pack owner manages packs" on public.messenger_packs for update using (owner_id=auth.uid()) with check (owner_id=auth.uid());
 
 grant select on public.messenger_profiles,public.messenger_roles,public.messenger_conversations,public.messenger_members,public.messenger_messages,public.messenger_contacts,public.messenger_folders,public.messenger_stories,public.messenger_bots,public.messenger_packs to authenticated;
@@ -269,6 +269,7 @@ on conflict(id) do update set public=false,file_size_limit=null;
 create policy "members read messenger attachments" on storage.objects for select to authenticated using (bucket_id='messenger-media' and (storage.foldername(name))[1] in (select m.conversation_id::text from public.messenger_members m where m.user_id=auth.uid()));
 create policy "signed users read active stories" on storage.objects for select to authenticated using (bucket_id='messenger-media' and exists(select 1 from public.messenger_stories s where s.media_path=name and s.expires_at>now()));
 create policy "signed users read profile avatars" on storage.objects for select to authenticated using (bucket_id='messenger-media' and exists(select 1 from public.messenger_profiles p where p.avatar_url=name));
+create policy "premium users read premium pack media" on storage.objects for select to authenticated using (bucket_id='messenger-media' and exists(select 1 from public.messenger_packs p cross join lateral jsonb_array_elements(p.items) as item(value) where item.value->>'path'=name and (p.owner_id=auth.uid() or not p.premium_only or exists(select 1 from public.messenger_profiles me where me.id=auth.uid() and me.premium_until>now()))));
 create policy "signed users read active story files" on storage.objects for select to authenticated using (bucket_id='messenger-stories' and exists(select 1 from public.messenger_stories s where s.media_path=name and s.expires_at>now()));
 create policy "users upload own story files" on storage.objects for insert to authenticated with check (bucket_id='messenger-stories' and (storage.foldername(name))[1]=auth.uid()::text);
 create policy "members upload messenger attachments" on storage.objects for insert to authenticated with check (bucket_id='messenger-media' and (storage.foldername(name))[1] in (select m.conversation_id::text from public.messenger_members m where m.user_id=auth.uid()) and (metadata->>'size')::bigint <= 4194304);
