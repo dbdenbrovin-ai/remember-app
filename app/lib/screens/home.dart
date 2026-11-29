@@ -3,7 +3,7 @@ import '../models.dart';
 import '../theme.dart';
 import '../updater.dart';
 import '../widgets/common.dart';
-import '../messenger/remsg.dart';
+import 'remsg.dart';
 import 'create_list.dart';
 import 'list_screen.dart';
 import 'notifications_tab.dart';
@@ -463,7 +463,7 @@ class SmartDrawer extends StatelessWidget {
             onTap: () {
               final nav = Navigator.of(context);
               nav.pop();
-              nav.push(MaterialPageRoute<void>(builder: (_) => const MessengerEntry()));
+              nav.push(MaterialPageRoute<void>(builder: (_) => const RemsgScreen()));
             },
           ),
           Padding(padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 6), child: Divider(color: context.line)),
