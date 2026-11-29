@@ -51,6 +51,12 @@ as $$
   );
 $$;
 
+revoke all on function public.remsg_is_member(uuid) from public, anon;
+revoke all on function public.remsg_is_owner(uuid) from public, anon;
+
+grant execute on function public.remsg_is_member(uuid) to authenticated;
+grant execute on function public.remsg_is_owner(uuid) to authenticated;
+
 create or replace function public.remsg_touch_conversation()
 returns trigger language plpgsql security definer set search_path = ''
 as $$
@@ -61,6 +67,7 @@ begin
   return new;
 end;
 $$;
+revoke all on function public.remsg_touch_conversation() from public, anon, authenticated;
 create trigger remsg_message_touch_conversation
 after insert on public.remsg_messages
 for each row execute function public.remsg_touch_conversation();
@@ -99,10 +106,7 @@ grant select, insert, update on public.remsg_terms_acceptances to authenticated;
 grant select, insert on public.remsg_conversations to authenticated;
 grant select, insert on public.remsg_members to authenticated;
 grant select, insert on public.remsg_messages to authenticated;
-grant execute on function public.remsg_is_member(uuid) to authenticated;
-grant execute on function public.remsg_is_owner(uuid) to authenticated;
-
-do $$
+do $
 begin
   if not exists (
     select 1 from pg_publication_tables
