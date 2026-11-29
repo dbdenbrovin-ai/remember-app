@@ -86,7 +86,7 @@ for update to authenticated using (user_id = (select auth.uid()))
 with check (user_id = (select auth.uid()));
 
 create policy "remsg conversations visible to members" on public.remsg_conversations
-for select to authenticated using (public.remsg_is_member(id));
+for select to authenticated using (owner_id = (select auth.uid()) or public.remsg_is_member(id));
 create policy "remsg create own conversations" on public.remsg_conversations
 for insert to authenticated with check (owner_id = (select auth.uid()));
 
