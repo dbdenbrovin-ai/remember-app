@@ -458,7 +458,7 @@ class SmartDrawer extends StatelessWidget {
             contentPadding: const EdgeInsets.symmetric(horizontal: 18),
             leading: const Icon(Icons.forum_rounded, color: Color(0xffe3183f), size: 27),
             title: Text('Сообщения', style: TextStyle(fontWeight: FontWeight.w800, color: context.ink)),
-            subtitle: const Text('REMsg · личные и групповые чаты'),
+            subtitle: const Text('REMsg · личные сообщения'),
             trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 15),
             onTap: () {
               final nav = Navigator.of(context);
