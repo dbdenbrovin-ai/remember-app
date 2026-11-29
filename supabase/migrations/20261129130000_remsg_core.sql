@@ -106,7 +106,7 @@ grant select, insert, update on public.remsg_terms_acceptances to authenticated;
 grant select, insert on public.remsg_conversations to authenticated;
 grant select, insert on public.remsg_members to authenticated;
 grant select, insert on public.remsg_messages to authenticated;
-do $
+do $$
 begin
   if not exists (
     select 1 from pg_publication_tables
