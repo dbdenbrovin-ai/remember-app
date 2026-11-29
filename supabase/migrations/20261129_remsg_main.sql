@@ -1,6 +1,6 @@
 -- REMsg v1.5: integrate messenger into the primary Remember! Supabase project.
 -- Uses public.profiles and auth.users; does not create a second identity store.
--- Remember msg! schema. Apply only to the dedicated Remember Messenger project.
+-- REMsg schema integrated into the primary Remember! Supabase project.
 create extension if not exists pgcrypto with schema extensions;
 
 -- REMsg uses the existing Remember! profile and auth identity; no duplicate accounts.
