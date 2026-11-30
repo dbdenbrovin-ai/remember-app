@@ -351,15 +351,16 @@ class _RemsgChatPageState extends State<_RemsgChatPage> {
     try {
       final rows = await _db.from('remsg_messages')
           .select('id,sender_id,body,created_at')
-          .eq('conversation_id', widget.conversationId).order('created_at');
+          .eq('conversation_id', widget.conversationId).order('created_at', ascending: false);
       if (!mounted) return;
       setState(() {
         _messages = rows.map((e) => Map<String, dynamic>.from(e)).toList();
         _loading = false;
         _error = null;
       });
+      // In a reversed chat list, offset zero is the bottom (latest message).
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (_scroll.hasClients) _scroll.jumpTo(_scroll.position.maxScrollExtent);
+        if (_scroll.hasClients) _scroll.jumpTo(0);
       });
     } catch (_) {
       if (mounted) setState(() { _loading = false; _error = 'Не удалось загрузить сообщения.'; });
@@ -410,6 +411,7 @@ class _RemsgChatPageState extends State<_RemsgChatPage> {
                   : _messages.isEmpty
                       ? Center(child: Text('Напишите первое сообщение', style: TextStyle(color: context.muted)))
                       : ListView.builder(
+                          reverse: true,
                           controller: _scroll,
                           padding: const EdgeInsets.all(14),
                           itemCount: _messages.length,
