@@ -154,6 +154,8 @@ class _RemsgChatsPage extends StatefulWidget {
 class _RemsgChatsPageState extends State<_RemsgChatsPage> {
   final _db = Supabase.instance.client;
   late Future<List<_ChatSummary>> _chats = _loadChats();
+  final _searchController = TextEditingController();
+  String _query = '';
 
   Future<List<_ChatSummary>> _loadChats() async {
     final uid = _db.auth.currentUser!.id;
@@ -251,12 +253,31 @@ class _RemsgChatsPageState extends State<_RemsgChatsPage> {
   }
 
   @override
+  void dispose() { _searchController.dispose(); super.dispose(); }
+
+  @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: const Text('REMsg', style: TextStyle(fontWeight: FontWeight.w800)),
-      actions: [IconButton(onPressed: _showFriends, icon: const Icon(Icons.edit_square), tooltip: 'Новый чат')],
-    ),
-    body: RefreshIndicator(
+    backgroundColor: context.isDark ? const Color(0xFF101522) : const Color(0xFFF4F7FC),
+    body: SafeArea(child: Column(children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(20, 12, 16, 8),
+        child: Row(children: [
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('REMsg', style: TextStyle(fontSize: 30, letterSpacing: -.8, fontWeight: FontWeight.w900, color: context.ink)),
+            Text('Ваши разговоры', style: TextStyle(fontSize: 13, color: context.muted)),
+          ])),
+          IconButton.filled(onPressed: _showFriends, style: IconButton.styleFrom(backgroundColor: const Color(0xFF2878F0), foregroundColor: Colors.white), icon: const Icon(Icons.edit_rounded)),
+        ]),
+      ),
+      Padding(padding: const EdgeInsets.fromLTRB(18, 8, 18, 12), child: TextField(
+        controller: _searchController,
+        onChanged: (v) => setState(() => _query = v.trim().toLowerCase()),
+        decoration: InputDecoration(hintText: 'Поиск', prefixIcon: const Icon(Icons.search_rounded), filled: true,
+          fillColor: context.card, contentPadding: const EdgeInsets.symmetric(vertical: 0),
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(18), borderSide: BorderSide.none),
+          enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(18), borderSide: BorderSide.none)),
+      )),
+      Expanded(child: RefreshIndicator(
       onRefresh: () async => setState(() => _chats = _loadChats()),
       child: FutureBuilder<List<_ChatSummary>>(
         future: _chats,
@@ -265,7 +286,8 @@ class _RemsgChatsPageState extends State<_RemsgChatsPage> {
             Padding(padding: const EdgeInsets.all(24), child: Text('Не удалось загрузить чаты: ' + snapshot.error.toString())),
           ]);
           if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
-          if (snapshot.data!.isEmpty) return ListView(children: [
+          final visibleChats = snapshot.data!.where((chat) => _query.isEmpty || chat.title.toLowerCase().contains(_query) || chat.subtitle.toLowerCase().contains(_query)).toList();
+          if (visibleChats.isEmpty) return ListView(children: [
             const SizedBox(height: 90),
             Icon(Icons.forum_outlined, size: 62, color: context.muted),
             const SizedBox(height: 14),
@@ -276,30 +298,35 @@ class _RemsgChatsPageState extends State<_RemsgChatsPage> {
             Center(child: FilledButton.icon(onPressed: _showFriends, icon: const Icon(Icons.add), label: const Text('Новый чат'))),
           ]);
           return ListView.separated(
-            itemCount: snapshot.data!.length,
-            separatorBuilder: (_, __) => const Divider(height: 1, indent: 76),
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 90),
+            itemCount: visibleChats.length,
+            separatorBuilder: (_, __) => Divider(height: 1, indent: 78, color: context.line.withValues(alpha: .55)),
             itemBuilder: (context, index) {
-              final chat = snapshot.data![index];
-              return ListTile(
-                leading: CircleAvatar(
-                  backgroundColor: _remsgAccent.withValues(alpha: .12),
-                  child: Text(chat.avatar, style: const TextStyle(color: _remsgAccent, fontWeight: FontWeight.w800)),
-                ),
-                title: Text(chat.title, style: const TextStyle(fontWeight: FontWeight.w800)),
-                subtitle: Text(chat.subtitle),
-                trailing: Text(_clock(chat.updatedAt), style: TextStyle(fontSize: 12, color: context.muted)),
-                onTap: () => _openChat(chat.id, null),
-              );
+              final chat = visibleChats[index];
+              return Material(color: Colors.transparent, child: InkWell(
+                borderRadius: BorderRadius.circular(18), onTap: () => _openChat(chat.id, null),
+                child: Padding(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 11), child: Row(children: [
+                  Container(width: 56, height: 56, decoration: BoxDecoration(shape: BoxShape.circle,
+                    gradient: const LinearGradient(colors: [Color(0xFF73B7FF), Color(0xFF2878F0)]),
+                    boxShadow: [BoxShadow(color: const Color(0xFF2878F0).withValues(alpha: .18), blurRadius: 12, offset: const Offset(0, 4))]),
+                    alignment: Alignment.center, child: Text(chat.avatar.isEmpty ? 'R' : chat.avatar[0].toUpperCase(), style: const TextStyle(color: Colors.white, fontSize: 21, fontWeight: FontWeight.w800))),
+                  const SizedBox(width: 13),
+                  Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Row(children: [Expanded(child: Text(chat.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: context.ink))),
+                      Text(_clock(chat.updatedAt), style: TextStyle(fontSize: 11, color: context.muted))]),
+                    const SizedBox(height: 5), Text(chat.subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: context.muted)),
+                  ])),
+                ])),
+              ));
             },
           );
         },
       ),
-    ),
+      ),
+    ])),
     floatingActionButton: FloatingActionButton(
-      backgroundColor: _remsgAccent,
-      foregroundColor: Colors.white,
-      onPressed: _showFriends,
-      child: const Icon(Icons.chat_rounded),
+      backgroundColor: const Color(0xFF2878F0), foregroundColor: Colors.white,
+      onPressed: _showFriends, child: const Icon(Icons.chat_rounded),
     ),
   );
 }
@@ -401,10 +428,22 @@ class _RemsgChatPageState extends State<_RemsgChatPage> {
   Widget build(BuildContext context) {
     final uid = _db.auth.currentUser?.id;
     return Scaffold(
-      appBar: AppBar(title: Text(widget.title, style: const TextStyle(fontWeight: FontWeight.w800))),
+      backgroundColor: context.isDark ? const Color(0xFF101522) : const Color(0xFFEAF3FF),
+      appBar: AppBar(
+        backgroundColor: context.card, elevation: 1, surfaceTintColor: Colors.transparent,
+        leading: IconButton(onPressed: () => Navigator.pop(context), icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Color(0xFF2878F0), size: 19)),
+        title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(widget.title, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+          const Text('REMsg', style: TextStyle(fontSize: 11, color: Color(0xFF2878F0))),
+        ]),
+        actions: [IconButton(onPressed: () {}, icon: const Icon(Icons.call_outlined, color: Color(0xFF2878F0))), IconButton(onPressed: () {}, icon: const Icon(Icons.more_horiz_rounded, color: Color(0xFF2878F0)))],
+      ),
       body: Column(children: [
         Expanded(
-          child: _loading
+          child: Container(
+            decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
+              colors: context.isDark ? [const Color(0xFF18283F), const Color(0xFF101522)] : [const Color(0xFFDCEEFF), const Color(0xFFF1F6FF)])),
+            child: _loading
               ? const Center(child: CircularProgressIndicator())
               : _error != null
                   ? Center(child: Text(_error!))
@@ -425,23 +464,25 @@ class _RemsgChatPageState extends State<_RemsgChatPage> {
                                 margin: const EdgeInsets.only(bottom: 8),
                                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                                 decoration: BoxDecoration(
-                                  color: mine ? _remsgAccent.withValues(alpha: .14) : context.card,
-                                  borderRadius: BorderRadius.circular(18),
+                                  gradient: mine ? const LinearGradient(colors: [Color(0xFF4095FF), Color(0xFF2878F0)]) : null,
+                                  color: mine ? null : context.card,
+                                  borderRadius: BorderRadius.only(topLeft: const Radius.circular(19), topRight: const Radius.circular(19), bottomLeft: Radius.circular(mine ? 19 : 6), bottomRight: Radius.circular(mine ? 6 : 19)),
+                                  boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: .045), blurRadius: 9, offset: const Offset(0, 3))],
                                 ),
                                 child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                                  Align(alignment: Alignment.centerLeft, child: Text(message['body'].toString(), style: TextStyle(color: context.ink))),
+                                  Align(alignment: Alignment.centerLeft, child: Text(message['body'].toString(), style: TextStyle(color: mine ? Colors.white : context.ink, fontSize: 15, height: 1.32))),
                                   const SizedBox(height: 4),
-                                  Text(_clock(DateTime.tryParse(message['created_at'].toString())?.toLocal() ?? DateTime.now()), style: TextStyle(fontSize: 10, color: context.muted)),
+                                  Text(_clock(DateTime.tryParse(message['created_at'].toString())?.toLocal() ?? DateTime.now()), style: TextStyle(fontSize: 10, color: mine ? Colors.white70 : context.muted)),
                                 ]),
                               ),
                             );
                           },
                         ),
         ),
-        SafeArea(
+        Container(color: context.card, child: SafeArea(
           top: false,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+            padding: const EdgeInsets.fromLTRB(10, 8, 10, 9),
             child: Row(children: [
               Expanded(child: TextField(
                 controller: _controller,
@@ -451,6 +492,7 @@ class _RemsgChatPageState extends State<_RemsgChatPage> {
                 decoration: InputDecoration(
                   hintText: 'Сообщение…',
                   filled: true,
+                  fillColor: context.isDark ? const Color(0xFF202A3A) : const Color(0xFFF1F4F9),
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide.none),
                   contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
                 ),
@@ -459,14 +501,14 @@ class _RemsgChatPageState extends State<_RemsgChatPage> {
               const SizedBox(width: 8),
               IconButton.filled(
                 onPressed: _sending ? null : _send,
-                style: IconButton.styleFrom(backgroundColor: _remsgAccent, foregroundColor: Colors.white),
+                style: IconButton.styleFrom(backgroundColor: const Color(0xFF2878F0), foregroundColor: Colors.white),
                 icon: _sending
                     ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
                     : const Icon(Icons.send_rounded),
               ),
             ]),
           ),
-        ),
+        )),
       ]),
     );
   }
