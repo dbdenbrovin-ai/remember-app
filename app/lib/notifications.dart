@@ -79,4 +79,40 @@ class Reminders {
       debugPrint('reminders sync: $e');
     }
   }
+
+  /// Тихое всплывающее уведомление о событии в Remember!.
+  Future<void> showActivityNotification({
+    required String id,
+    required String title,
+    required String body,
+    required int badge,
+  }) async {
+    if (!_ready) return;
+    try {
+      await _plugin.show(
+        id: _nid(id),
+        title: title,
+        body: body,
+        notificationDetails: NotificationDetails(
+          android: const AndroidNotificationDetails(
+            'activity_silent',
+            'Уведомления Remember!',
+            channelDescription: 'Новые сообщения, друзья, списки и задачи',
+            importance: Importance.high,
+            priority: Priority.high,
+            playSound: false,
+            enableVibration: false,
+          ),
+          iOS: DarwinNotificationDetails(
+            presentAlert: true,
+            presentBadge: true,
+            presentSound: false,
+            badgeNumber: badge,
+          ),
+        ),
+      );
+    } catch (e) {
+      debugPrint('activity notification: $e');
+    }
+  }
 }
