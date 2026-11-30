@@ -81,7 +81,8 @@ class NotificationsTab extends StatelessWidget {
     }
     invited.sort((a, b) => b.$2.addedAt.compareTo(a.$2.addedAt));
     final assigned = s.smart(SmartList.assigned);
-    final empty = s.incoming.isEmpty && s.outgoing.isEmpty && invited.isEmpty && assigned.isEmpty;
+    final activity = s.activityNotifications;
+    final empty = activity.isEmpty && s.incoming.isEmpty && s.outgoing.isEmpty && invited.isEmpty && assigned.isEmpty;
     return SafeArea(
       bottom: false,
       child: RefreshIndicator(
@@ -101,6 +102,37 @@ class NotificationsTab extends StatelessWidget {
                     textAlign: TextAlign.center, style: TextStyle(color: context.muted, fontWeight: FontWeight.w600)),
               ]),
             ),
+          if (activity.isNotEmpty) ...[
+            Row(children: [
+              Expanded(child: _h(context, 'Последние события')),
+              if (s.unreadActivityCount > 0)
+                TextButton(onPressed: s.markAllActivityNotificationsRead, child: const Text('Прочитать всё')),
+            ]),
+            SoftCard(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Column(children: [
+                for (final n in activity)
+                  ListTile(
+                    dense: true,
+                    leading: CircleAvatar(
+                      backgroundColor: RC.primary.withValues(alpha: .10),
+                      child: Icon(_activityIcon(n['type']?.toString()), color: RC.primary, size: 20),
+                    ),
+                    title: Text(n['title']?.toString() ?? 'Уведомление',
+                      style: TextStyle(fontWeight: n['read_at'] == null ? FontWeight.w800 : FontWeight.w600)),
+                    subtitle: Text([
+                      if ((n['body']?.toString() ?? '').isNotEmpty) n['body'].toString(),
+                      if (n['created_at'] != null) ago(DateTime.tryParse(n['created_at'].toString())?.toLocal() ?? DateTime.now()),
+                    ].join(' · ')),
+                    trailing: n['read_at'] == null
+                        ? const Icon(Icons.circle, size: 9, color: RC.primary)
+                        : null,
+                    onTap: () => s.markActivityNotificationRead(n['id'].toString()),
+                  ),
+              ]),
+            ),
+            const SizedBox(height: 16),
+          ],
           if (s.incoming.isNotEmpty) ...[
             _h(context, 'Заявки в друзья · ${s.incoming.length}'),
             for (final r in s.incoming) RequestCard(r: r),
@@ -158,6 +190,14 @@ class NotificationsTab extends StatelessWidget {
       ),
     );
   }
+
+  IconData _activityIcon(String? type) => switch (type) {
+    'friend_request' => Icons.person_add_alt_1_rounded,
+    'list_added' => Icons.playlist_add_rounded,
+    'task_added' => Icons.add_task_rounded,
+    'remsg_message' => Icons.chat_bubble_outline_rounded,
+    _ => Icons.notifications_rounded,
+  };
 
   Widget _h(BuildContext c, String t) => Padding(
         padding: const EdgeInsets.only(left: 4, bottom: 8),
