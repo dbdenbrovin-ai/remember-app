@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: remsg-beta-build
+  group: remsg-beta-build-fresh-20261130
   cancel-in-progress: false
 
 jobs:
