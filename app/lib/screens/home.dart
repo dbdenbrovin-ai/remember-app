@@ -83,7 +83,7 @@ class HomeShellState extends State<HomeShell> {
       bottomNavigationBar: _BottomBar(
         index: tab,
         onTap: go,
-        badge: s.incoming.length,
+        badge: s.unreadActivityCount,
       ),
     );
   }
