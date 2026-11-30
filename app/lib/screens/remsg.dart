@@ -323,6 +323,7 @@ class _RemsgChatsPageState extends State<_RemsgChatsPage> {
         },
       ),
       ),
+      ),
     ])),
     floatingActionButton: FloatingActionButton(
       backgroundColor: const Color(0xFF2878F0), foregroundColor: Colors.white,
@@ -478,6 +479,7 @@ class _RemsgChatPageState extends State<_RemsgChatPage> {
                             );
                           },
                         ),
+        ),
         ),
         Container(color: context.card, child: SafeArea(
           top: false,
