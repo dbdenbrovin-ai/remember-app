@@ -156,6 +156,7 @@ class _RemsgChatsPageState extends State<_RemsgChatsPage> {
   late Future<List<_ChatSummary>> _chats = _loadChats();
   final _searchController = TextEditingController();
   String _query = '';
+  String _filter = 'Все';
 
   Future<List<_ChatSummary>> _loadChats() async {
     final uid = _db.auth.currentUser!.id;
@@ -163,9 +164,13 @@ class _RemsgChatsPageState extends State<_RemsgChatsPage> {
     final ids = memberships.map((e) => e['conversation_id'].toString()).toList();
     if (ids.isEmpty) return [];
     final conversations = await _db.from('remsg_conversations')
-        .select('id,title,updated_at').inFilter('id', ids).order('updated_at', ascending: false);
+        .select('id,title,kind,updated_at').inFilter('id', ids).order('updated_at', ascending: false);
     final memberRows = await _db.from('remsg_members')
         .select('conversation_id,user_id,profile:profiles(*)').inFilter('conversation_id', ids);
+    final latestRows = await _db.from('remsg_messages').select('id,conversation_id,body,created_at,sender_id')
+        .inFilter('conversation_id', ids).order('created_at', ascending: false).limit(ids.length * 2);
+    final latestByChat = <String, Map<String, dynamic>>{};
+    for (final row in latestRows) { latestByChat.putIfAbsent(row['conversation_id'].toString(), () => Map<String, dynamic>.from(row)); }
     final friends = context.store.friends;
     return conversations.map((raw) {
       final id = raw['id'].toString();
@@ -176,13 +181,17 @@ class _RemsgChatsPageState extends State<_RemsgChatsPage> {
       final profileJson = member?['profile'];
       final peer = profileJson is Map ? Profile.fromJson(Map<String, dynamic>.from(profileJson)) : friends.where((f) => f.id == otherId).firstOrNull;
       final title = (raw['title'] as String?)?.trim() ?? '';
+      final latest = latestByChat[id];
+      final latestAt = DateTime.tryParse(latest?['created_at']?.toString() ?? '');
+      final updated = latestAt ?? DateTime.tryParse(raw['updated_at']?.toString() ?? '') ?? DateTime.now();
       return _ChatSummary(
         id: id,
         title: title.isNotEmpty ? title : (peer?.displayName ?? 'Личный чат'),
-        subtitle: peer == null ? 'Личный чат' : '@' + peer.nickname,
+        subtitle: latest?['body']?.toString() ?? (peer == null ? 'Личный чат' : '@' + peer.nickname),
         avatar: peer?.initials ?? 'R',
         avatarUrl: peer?.avatarUrl,
-        updatedAt: DateTime.tryParse(raw['updated_at']?.toString() ?? '') ?? DateTime.now(),
+        kind: raw['kind']?.toString() ?? 'direct',
+        updatedAt: updated,
       );
     }).toList();
   }
@@ -273,7 +282,7 @@ class _RemsgChatsPageState extends State<_RemsgChatsPage> {
           IconButton.filled(onPressed: _showFriends, style: IconButton.styleFrom(backgroundColor: const Color(0xFF2878F0), foregroundColor: Colors.white), icon: const Icon(Icons.add_rounded)),
         ]),
       ),
-      Padding(padding: const EdgeInsets.fromLTRB(18, 8, 18, 12), child: TextField(
+      Padding(padding: const EdgeInsets.fromLTRB(18, 8, 18, 10), child: TextField(
         controller: _searchController,
         onChanged: (v) => setState(() => _query = v.trim().toLowerCase()),
         decoration: InputDecoration(hintText: 'Поиск', prefixIcon: const Icon(Icons.search_rounded), filled: true,
@@ -281,6 +290,17 @@ class _RemsgChatsPageState extends State<_RemsgChatsPage> {
           border: OutlineInputBorder(borderRadius: BorderRadius.circular(18), borderSide: BorderSide.none),
           enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(18), borderSide: BorderSide.none)),
       )),
+      SizedBox(height: 40, child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 18), children: [
+        for (final item in ['Все', 'Личные', 'Группы'])
+          Padding(padding: const EdgeInsets.only(right: 8), child: ChoiceChip(
+            label: Text(item), selected: _filter == item,
+            onSelected: (_) => setState(() => _filter = item),
+            selectedColor: const Color(0xFF0878F9), backgroundColor: context.card,
+            side: BorderSide.none, shape: const StadiumBorder(),
+            labelStyle: TextStyle(color: _filter == item ? Colors.white : context.muted, fontWeight: FontWeight.w700),
+          )),
+      ])),
+      const SizedBox(height: 5),
       Expanded(child: RefreshIndicator(
       onRefresh: () async => setState(() => _chats = _loadChats()),
       child: FutureBuilder<List<_ChatSummary>>(
@@ -290,7 +310,11 @@ class _RemsgChatsPageState extends State<_RemsgChatsPage> {
             Padding(padding: const EdgeInsets.all(24), child: Text('Не удалось загрузить чаты: ' + snapshot.error.toString())),
           ]);
           if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
-          final visibleChats = snapshot.data!.where((chat) => _query.isEmpty || chat.title.toLowerCase().contains(_query) || chat.subtitle.toLowerCase().contains(_query)).toList();
+          final visibleChats = snapshot.data!.where((chat) {
+            final searchMatch = _query.isEmpty || chat.title.toLowerCase().contains(_query) || chat.subtitle.toLowerCase().contains(_query);
+            final typeMatch = _filter == 'Все' || (_filter == 'Личные' && chat.kind == 'direct') || (_filter == 'Группы' && chat.kind != 'direct');
+            return searchMatch && typeMatch;
+          }).toList();
           if (visibleChats.isEmpty) return ListView(children: [
             const SizedBox(height: 90),
             Icon(Icons.forum_outlined, size: 62, color: context.muted),
@@ -339,8 +363,8 @@ class _RemsgChatsPageState extends State<_RemsgChatsPage> {
 }
 
 class _ChatSummary {
-  const _ChatSummary({required this.id, required this.title, required this.subtitle, required this.avatar, this.avatarUrl, required this.updatedAt});
-  final String id, title, subtitle, avatar;
+  const _ChatSummary({required this.id, required this.title, required this.subtitle, required this.avatar, this.avatarUrl, this.kind = 'direct', required this.updatedAt});
+  final String id, title, subtitle, avatar, kind;
   final String? avatarUrl;
   final DateTime updatedAt;
 }
@@ -557,7 +581,7 @@ class _RemsgAvatar extends StatelessWidget {
       ? Image.network(imageUrl!, fit: BoxFit.cover, errorBuilder: (_, __, ___) => _initial())
       : _initial(),
   );
-  Widget _initial() => Center(child: Text(label.isEmpty ? 'R' : label.characters.first.toUpperCase(), style: TextStyle(color: Colors.white, fontSize: size * .38, fontWeight: FontWeight.w800)));
+  Widget _initial() => Center(child: Text(label.isEmpty ? 'R' : String.fromCharCode(label.runes.first).toUpperCase(), style: TextStyle(color: Colors.white, fontSize: size * .38, fontWeight: FontWeight.w800)));
 }
 
 class _ReMsgTab extends StatelessWidget {
