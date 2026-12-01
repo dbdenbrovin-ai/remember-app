@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -491,9 +493,8 @@ class _RemsgChatPageState extends State<_RemsgChatPage> {
       ),
       body: Column(children: [
         Expanded(
-          child: Container(
-            decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
-              colors: context.isDark ? [const Color(0xFF18283F), const Color(0xFF101522)] : [const Color(0xFFDCEEFF), const Color(0xFFF1F6FF)])),
+          child: CustomPaint(
+            painter: _ChatWallpaperPainter(dark: context.isDark),
             child: _loading
               ? const Center(child: CircularProgressIndicator())
               : _error != null
@@ -508,12 +509,16 @@ class _RemsgChatPageState extends State<_RemsgChatPage> {
                           itemBuilder: (context, index) {
                             final message = _messages[index];
                             final mine = message['sender_id'] == uid;
-                            return Align(
+                            return TweenAnimationBuilder<double>(
+                              key: ValueKey(message['id']), tween: Tween(begin: .94, end: 1), duration: const Duration(milliseconds: 220),
+                              curve: Curves.easeOutCubic,
+                              builder: (context, scale, child) => Transform.scale(scale: scale, alignment: mine ? Alignment.centerRight : Alignment.centerLeft, child: child),
+                              child: Align(
                               alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
                               child: Container(
-                                constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * .78),
-                                margin: const EdgeInsets.only(bottom: 8),
-                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                                constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * .80),
+                                margin: const EdgeInsets.only(bottom: 7),
+                                padding: const EdgeInsets.fromLTRB(14, 10, 11, 7),
                                 decoration: BoxDecoration(
                                   gradient: mine ? const LinearGradient(colors: [Color(0xFF4095FF), Color(0xFF2878F0)]) : null,
                                   color: mine ? null : context.card,
@@ -523,44 +528,40 @@ class _RemsgChatPageState extends State<_RemsgChatPage> {
                                 child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
                                   Align(alignment: Alignment.centerLeft, child: Text(message['body'].toString(), style: TextStyle(color: mine ? Colors.white : context.ink, fontSize: 15, height: 1.32))),
                                   const SizedBox(height: 4),
-                                  Text(_clock(DateTime.tryParse(message['created_at'].toString())?.toLocal() ?? DateTime.now()), style: TextStyle(fontSize: 10, color: mine ? Colors.white70 : context.muted)),
+                                  Row(mainAxisSize: MainAxisSize.min, children: [
+                                    Text(_clock(DateTime.tryParse(message['created_at'].toString())?.toLocal() ?? DateTime.now()), style: TextStyle(fontSize: 10, color: mine ? Colors.white70 : context.muted)),
+                                    if (mine) ...[const SizedBox(width: 3), const Icon(Icons.done_all_rounded, size: 14, color: Color(0xFFDCEEFF))],
+                                  ]),
                                 ]),
                               ),
-                            );
+                            ));
                           },
                         ),
         ),
         ),
-        Container(color: context.card, child: SafeArea(
-          top: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(10, 8, 10, 9),
-            child: Row(children: [
-              Expanded(child: TextField(
-                controller: _controller,
-                minLines: 1,
-                maxLines: 5,
-                textCapitalization: TextCapitalization.sentences,
-                decoration: InputDecoration(
-                  hintText: 'Сообщение…',
-                  filled: true,
-                  fillColor: context.isDark ? const Color(0xFF202A3A) : const Color(0xFFF1F4F9),
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide.none),
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-                ),
-                onSubmitted: (_) => _send(),
-              )),
-              const SizedBox(width: 8),
-              IconButton.filled(
-                onPressed: _sending ? null : _send,
-                style: IconButton.styleFrom(backgroundColor: const Color(0xFF2878F0), foregroundColor: Colors.white),
-                icon: _sending
-                    ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                    : const Icon(Icons.send_rounded),
-              ),
-            ]),
-          ),
-        )),
+        AnimatedPadding(
+          duration: const Duration(milliseconds: 180), curve: Curves.easeOut,
+          padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+          child: Container(color: context.card, child: SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(9, 8, 9, 8),
+              child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                IconButton(onPressed: () => ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Вложения появятся в следующем обновлении.'))), icon: Icon(Icons.attach_file_rounded, color: context.muted, size: 25)),
+                Expanded(child: Container(
+                  decoration: BoxDecoration(color: context.isDark ? const Color(0xFF202A3A) : const Color(0xFFF1F4F9), borderRadius: BorderRadius.circular(25)),
+                  child: TextField(controller: _controller, minLines: 1, maxLines: 5, textCapitalization: TextCapitalization.sentences,
+                    decoration: const InputDecoration(hintText: 'Сообщение…', border: InputBorder.none, contentPadding: EdgeInsets.symmetric(horizontal: 17, vertical: 12)),
+                    onSubmitted: (_) => _send()),
+                )),
+                const SizedBox(width: 7),
+                IconButton.filled(onPressed: _sending ? null : _send,
+                  style: IconButton.styleFrom(backgroundColor: const Color(0xFF0878F9), foregroundColor: Colors.white, fixedSize: const Size(42, 42)),
+                  icon: _sending ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Icon(Icons.arrow_upward_rounded, size: 23)),
+              ]),
+            ),
+          )),
+        ),
       ]),
     );
   }
@@ -610,6 +611,31 @@ void _showMessengerSettings(BuildContext context) {
       const ListTile(leading: Icon(Icons.lock_outline_rounded), title: Text('Конфиденциальность')),
       const ListTile(leading: Icon(Icons.palette_outlined), title: Text('Оформление')),
     ]))));
+}
+
+class _ChatWallpaperPainter extends CustomPainter {
+  const _ChatWallpaperPainter({required this.dark});
+  final bool dark;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    final bg = Paint()..shader = LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
+      colors: dark ? const [Color(0xFF18283F), Color(0xFF101522)] : const [Color(0xFFDCEEFF), Color(0xFFF1F6FF)]).createShader(rect);
+    canvas.drawRect(rect, bg);
+    final line = Paint()..color = (dark ? Colors.white : const Color(0xFF438DD8)).withValues(alpha: dark ? .045 : .075)
+      ..style = PaintingStyle.stroke..strokeWidth = 1.15;
+    for (double y = 18; y < size.height + 35; y += 86) {
+      for (double x = 14 + ((y ~/ 86).isEven ? 0 : 42); x < size.width + 30; x += 84) {
+        final cx = x + 17 * math.sin(y / 53), cy = y + 13 * math.cos(x / 47);
+        canvas.drawCircle(Offset(cx, cy), 7, line);
+        final heart = Path()..moveTo(cx + 18, cy + 5)..cubicTo(cx + 4, cy - 8, cx + 7, cy - 18, cx + 18, cy - 10)..cubicTo(cx + 29, cy - 18, cx + 32, cy - 8, cx + 18, cy + 5);
+        canvas.drawPath(heart, line);
+        canvas.drawArc(Rect.fromCenter(center: Offset(cx + 46, cy + 19), width: 15, height: 15), .2, 4.7, false, line);
+      }
+    }
+  }
+  @override
+  bool shouldRepaint(covariant _ChatWallpaperPainter oldDelegate) => oldDelegate.dark != dark;
 }
 
 String _clock(DateTime date) =>
