@@ -168,7 +168,10 @@ class _RemsgChatsPageState extends State<_RemsgChatsPage> {
     final conversations = await _db.from('remsg_conversations')
         .select('id,title,kind,updated_at').inFilter('id', ids).order('updated_at', ascending: false);
     final memberRows = await _db.from('remsg_members')
-        .select('conversation_id,user_id,profile:profiles(*)').inFilter('conversation_id', ids);
+        .select('conversation_id,user_id').inFilter('conversation_id', ids);
+    final peerIds = memberRows.map((m) => m['user_id'].toString()).where((id) => id != uid).toSet().toList();
+    final profileRows = peerIds.isEmpty ? <dynamic>[] : await _db.from('profiles').select('*').inFilter('id', peerIds);
+    final profilesById = {for (final row in profileRows) row['id'].toString(): Profile.fromJson(Map<String, dynamic>.from(row))};
     final latestRows = await _db.from('remsg_messages').select('id,conversation_id,body,created_at,sender_id')
         .inFilter('conversation_id', ids).order('created_at', ascending: false).limit(ids.length * 2);
     final latestByChat = <String, Map<String, dynamic>>{};
@@ -180,8 +183,7 @@ class _RemsgChatsPageState extends State<_RemsgChatsPage> {
           .where((m) => m['conversation_id'] == id && m['user_id'] != uid)
           .map((m) => m['user_id'].toString()).firstOrNull;
       final member = memberRows.where((m) => m['conversation_id'] == id && m['user_id'] != uid).firstOrNull;
-      final profileJson = member?['profile'];
-      final peer = profileJson is Map ? Profile.fromJson(Map<String, dynamic>.from(profileJson)) : friends.where((f) => f.id == otherId).firstOrNull;
+      final peer = profilesById[otherId] ?? friends.where((f) => f.id == otherId).firstOrNull;
       final title = (raw['title'] as String?)?.trim() ?? '';
       final latest = latestByChat[id];
       final latestAt = DateTime.tryParse(latest?['created_at']?.toString() ?? '');
@@ -414,10 +416,11 @@ class _RemsgChatPageState extends State<_RemsgChatPage> {
   Future<void> _loadPeer() async {
     try {
       final uid = _db.auth.currentUser?.id;
-      final rows = await _db.from('remsg_members').select('user_id,profile:profiles(*)').eq('conversation_id', widget.conversationId);
-      final other = rows.where((r) => r['user_id'] != uid).firstOrNull;
-      final raw = other?['profile'];
-      if (mounted && raw is Map) setState(() => _peer = Profile.fromJson(Map<String, dynamic>.from(raw)));
+      final rows = await _db.from('remsg_members').select('user_id').eq('conversation_id', widget.conversationId);
+      final otherId = rows.where((r) => r['user_id'] != uid).map((r) => r['user_id'].toString()).firstOrNull;
+      if (otherId == null) return;
+      final raw = await _db.from('profiles').select('*').eq('id', otherId).maybeSingle();
+      if (mounted && raw != null) setState(() => _peer = Profile.fromJson(Map<String, dynamic>.from(raw)));
     } catch (_) { /* Keep the fallback identity if profile lookup is unavailable. */ }
   }
 
