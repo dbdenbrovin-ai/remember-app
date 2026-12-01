@@ -279,7 +279,7 @@ class _RemsgChatsPageState extends State<_RemsgChatsPage> {
         padding: const EdgeInsets.fromLTRB(20, 12, 16, 8),
         child: Row(children: [
           Expanded(child: Row(children: [
-            const Icon(Icons.menu_rounded, color: Color(0xFF2878F0), size: 25),
+            IconButton(onPressed: () => _showMessengerSettings(context), padding: EdgeInsets.zero, constraints: const BoxConstraints(minWidth: 30, minHeight: 36), icon: const Icon(Icons.menu_rounded, color: Color(0xFF2878F0), size: 25)),
             const SizedBox(width: 14),
             Text('REMsg', style: TextStyle(fontSize: 25, letterSpacing: -.7, fontWeight: FontWeight.w900, color: context.ink)),
           ])),
