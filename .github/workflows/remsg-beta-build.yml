@@ -72,8 +72,13 @@ jobs:
           retention-days: 30
 
   ios:
-    name: iOS IPA (unsigned sideload build)
-    runs-on: macos-latest
+    name: iOS IPA (unsigned sideload build, ${{ matrix.os }})
+    # arm64 macOS runners are often out of capacity; build on Intel too, whichever finishes first wins
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -99,7 +104,7 @@ jobs:
           ls -lh Remember-beta-messenger.ipa
       - uses: actions/upload-artifact@v4
         with:
-          name: Remember-beta-messenger-iOS-IPA-unsigned
+          name: Remember-beta-messenger-iOS-IPA-unsigned-${{ matrix.os }}
           path: out/Remember-beta-messenger.ipa
           if-no-files-found: error
           retention-days: 30
