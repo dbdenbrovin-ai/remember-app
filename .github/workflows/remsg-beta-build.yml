@@ -87,6 +87,11 @@ jobs:
           channel: stable
           flutter-version: 3.50.1
           cache: true
+      - name: Select newest Xcode (iOS 26 SDK needed by connectivity_plus)
+        run: |
+          X=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$X" ]; then sudo xcode-select -s "$X/Contents/Developer"; fi
+          xcodebuild -version
       - name: Resolve Flutter dependencies
         working-directory: app
         run: flutter pub get
