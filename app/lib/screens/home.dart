@@ -3,7 +3,8 @@ import '../models.dart';
 import '../theme.dart';
 import '../updater.dart';
 import '../widgets/common.dart';
-import 'remsg.dart';
+import '../messenger/controller.dart';
+import '../messenger/messenger.dart';
 import 'create_list.dart';
 import 'list_screen.dart';
 import 'notifications_tab.dart';
@@ -456,14 +457,27 @@ class SmartDrawer extends StatelessWidget {
           ),
           ListTile(
             contentPadding: const EdgeInsets.symmetric(horizontal: 18),
-            leading: const Icon(Icons.forum_rounded, color: Color(0xffe3183f), size: 27),
+            leading: const Icon(Icons.forum_rounded, color: Color(0xFF3390EC), size: 27),
             title: Text('Сообщения', style: TextStyle(fontWeight: FontWeight.w800, color: context.ink)),
-            subtitle: const Text('REMsg · личные сообщения'),
-            trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 15),
+            subtitle: const Text('REMsg · чаты, группы и каналы'),
+            trailing: MsController.hasInstance
+                ? ListenableBuilder(
+                    listenable: MsController.instance,
+                    builder: (context, _) {
+                      final n = MsController.instance.totalUnread;
+                      return n > 0
+                          ? Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                              decoration: BoxDecoration(color: const Color(0xFF3390EC), borderRadius: BorderRadius.circular(10)),
+                              child: Text('$n', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 12)),
+                            )
+                          : const Icon(Icons.arrow_forward_ios_rounded, size: 15);
+                    })
+                : const Icon(Icons.arrow_forward_ios_rounded, size: 15),
             onTap: () {
               final nav = Navigator.of(context);
               nav.pop();
-              nav.push(MaterialPageRoute<void>(builder: (_) => const RemsgScreen()));
+              nav.push(msRoute(const MessengerEntry()));
             },
           ),
           Padding(padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 6), child: Divider(color: context.line)),

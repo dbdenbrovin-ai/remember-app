@@ -62,12 +62,12 @@ jobs:
             echo "::error::APK signing certificate does not match the installed Remember! key"
             exit 1
           fi
-          mkdir -p out && cp "$APK" out/Remember-1.5-beta.apk
+          mkdir -p out && cp "$APK" out/Remember-beta-messenger.apk
           rm -f "$RUNNER_TEMP/remember-release.jks" "$RUNNER_TEMP/key.properties"
       - uses: actions/upload-artifact@v4
         with:
-          name: Remember-1.5-beta-Android-APK
-          path: out/Remember-1.5-beta.apk
+          name: Remember-beta-messenger-Android-APK
+          path: out/Remember-beta-messenger.apk
           if-no-files-found: error
           retention-days: 30
 
@@ -95,11 +95,11 @@ jobs:
         run: |
           mkdir -p out/Payload
           cp -R app/build/ios/iphoneos/Runner.app out/Payload/
-          cd out && zip -qry Remember-1.5-beta.ipa Payload
-          ls -lh Remember-1.5-beta.ipa
+          cd out && zip -qry Remember-beta-messenger.ipa Payload
+          ls -lh Remember-beta-messenger.ipa
       - uses: actions/upload-artifact@v4
         with:
-          name: Remember-1.5-beta-iOS-IPA-unsigned
-          path: out/Remember-1.5-beta.ipa
+          name: Remember-beta-messenger-iOS-IPA-unsigned
+          path: out/Remember-beta-messenger.ipa
           if-no-files-found: error
           retention-days: 30

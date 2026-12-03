@@ -1,0 +1,821 @@
+// Экран чата: пузыри как в Telegram, посты канала с реакциями и комментариями, обои, композер.
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../controller.dart';
+import '../messenger.dart' show msRoute;
+import '../models.dart';
+import '../settings.dart';
+import '../theme.dart';
+import 'common.dart';
+import 'media.dart';
+import 'profile.dart';
+import 'settings_screens.dart' show WallpaperScreen;
+
+const quickReactions = ['❤️', '👍', '🔥', '😂', '😮', '😢', '🎉', '🙏'];
+
+class ChatScreen extends StatefulWidget {
+  const ChatScreen({super.key, required this.chatId, this.threadRoot});
+  final String chatId;
+  /// Если задан — это экран комментариев к посту канала.
+  final MsMessage? threadRoot;
+  @override
+  State<ChatScreen> createState() => _ChatScreenState();
+}
+
+class _ChatScreenState extends State<ChatScreen> {
+  final _text = TextEditingController();
+  final _focus = FocusNode();
+  final _scroll = ScrollController();
+  MsMessage? _replyTo;
+  MsMessage? _editing;
+  bool _showDown = false;
+  late final MsController _ms;
+  DateTime? _unreadFrom;
+
+  String? get _root => widget.threadRoot?.id;
+
+  @override
+  void initState() {
+    super.initState();
+    _ms = context.msRead;
+    final c = _ms.chats[widget.chatId];
+    if (c != null && c.unread > 0 && _root == null) _unreadFrom = c.lastReadAt;
+    _ms.openChat(widget.chatId, threadRoot: _root);
+    _scroll.addListener(_onScroll);
+    _text.addListener(() => setState(() {}));
+  }
+
+  @override
+  void dispose() {
+    _ms.closeChat(widget.chatId, threadRoot: _root);
+    _text.dispose();
+    _focus.dispose();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _onScroll() {
+    final down = _scroll.offset > 400;
+    if (down != _showDown) setState(() => _showDown = down);
+    if (_scroll.position.pixels > _scroll.position.maxScrollExtent - 300) {
+      _ms.loadMore(widget.chatId, threadRoot: _root);
+    }
+  }
+
+  Future<void> _send() async {
+    final t = _text.text;
+    if (t.trim().isEmpty) return;
+    final editing = _editing;
+    final reply = _replyTo;
+    _text.clear();
+    setState(() {
+      _replyTo = null;
+      _editing = null;
+    });
+    if (editing != null) {
+      try {
+        await _ms.edit(editing, t);
+      } catch (e) {
+        if (mounted) context.msToast(errorText(e));
+      }
+      return;
+    }
+    if (MsSettings.instance.animations) HapticFeedback.selectionClick();
+    await _ms.send(widget.chatId, t, replyToId: reply?.id, threadRoot: _root);
+    if (_scroll.hasClients) _scroll.animateTo(0, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
+  }
+
+  Future<void> _attach() async {
+    final r = await pickPhoto(context);
+    if (r == null) return;
+    final caption = _text.text;
+    _text.clear();
+    await _ms.sendImage(widget.chatId, r.$1, caption: caption, w: r.$2, h: r.$3, threadRoot: _root);
+  }
+
+  void _openInfo(MsChat c) {
+    if (c.kind == ChatKind.direct) {
+      Navigator.of(context).push(msRoute(c.isSaved ? UserProfileScreen(userId: _ms.uid!) : UserProfileScreen(userId: c.peerId!, fromChat: true)));
+    } else {
+      Navigator.of(context).push(msRoute(ChatInfoScreen(chatId: c.id)));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ms = context.ms;
+    final p = context.pal;
+    final s = MsSettings.instance;
+    final c = ms.chats[widget.chatId];
+    if (c == null) {
+      return Scaffold(appBar: AppBar(), body: Center(child: Text(tr('Чат недоступен', 'Chat unavailable'), style: TextStyle(color: p.muted))));
+    }
+    final msgs = ms.messagesFor(widget.chatId, _root);
+    final loaded = ms.isLoaded(widget.chatId, _root);
+    final isThread = _root != null;
+    final canWrite = isThread ? c.commentsEnabled : c.canPost;
+    final items = _buildItems(msgs, c);
+
+    return Scaffold(
+      backgroundColor: p.bg,
+      appBar: _header(c, ms, p),
+      body: ChatWallpaper(
+        spec: s.wallpaperFor(widget.chatId),
+        dim: s.wallpaperDim,
+        child: Column(children: [
+          Expanded(
+            child: Stack(children: [
+              if (!loaded)
+                Center(child: CircularProgressIndicator(color: p.accent))
+              else if (msgs.isEmpty && !isThread)
+                _EmptyChat(chat: c)
+              else
+                ListView.builder(
+                  controller: _scroll,
+                  reverse: true,
+                  padding: const EdgeInsets.fromLTRB(0, 8, 0, 8),
+                  itemCount: items.length + (isThread ? 1 : 0),
+                  itemBuilder: (context, i) {
+                    if (isThread && i == items.length) return _ThreadRootCard(root: widget.threadRoot!, chat: c);
+                    return items[items.length - 1 - i];
+                  },
+                ),
+              if (_showDown)
+                Positioned(
+                  right: 12,
+                  bottom: 12,
+                  child: GestureDetector(
+                    onTap: () => _scroll.animateTo(0, duration: const Duration(milliseconds: 300), curve: Curves.easeOut),
+                    child: Container(
+                      width: 46,
+                      height: 46,
+                      decoration: BoxDecoration(color: p.panel, shape: BoxShape.circle, boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: .15), blurRadius: 8)]),
+                      child: Icon(Icons.keyboard_arrow_down_rounded, color: p.muted, size: 30),
+                    ),
+                  ),
+                ),
+            ]),
+          ),
+          if (canWrite) _composer(c, p) else _ChannelBar(chat: c),
+        ]),
+      ),
+    );
+  }
+
+  PreferredSizeWidget _header(MsChat c, MsController ms, MsPalette p) {
+    final ios = Theme.of(context).platform == TargetPlatform.iOS;
+    final peer = ms.peerOf(c);
+    final typing = ms.typingIn(c.id);
+    String sub;
+    var accentSub = false;
+    if (_root != null) {
+      final n = ms.messagesFor(c.id, _root).length;
+      sub = tr('$n ${plural(n, 'комментарий', 'комментария', 'комментариев')}', '$n comments');
+    } else if (typing.isNotEmpty) {
+      sub = c.kind == ChatKind.direct ? tr('печатает…', 'typing…') : tr('${typing.first.name} печатает…', '${typing.first.name} is typing…');
+      accentSub = true;
+    } else if (c.isSaved) {
+      sub = tr('сообщения для себя', 'notes to self');
+    } else if (c.kind == ChatKind.direct) {
+      sub = presence(peer);
+      accentSub = peer?.online ?? false;
+    } else {
+      sub = membersLabel(c);
+    }
+    final title = _root != null ? tr('Комментарии', 'Comments') : ms.titleOf(c);
+    return AppBar(
+      backgroundColor: p.panel,
+      titleSpacing: 0,
+      leading: IconButton(icon: Icon(ios ? Icons.arrow_back_ios_new_rounded : Icons.arrow_back_rounded, size: ios ? 21 : 24), onPressed: () => Navigator.maybePop(context)),
+      centerTitle: false,
+      title: InkWell(
+        onTap: _root == null ? () => _openInfo(c) : null,
+        child: Row(children: [
+          if (_root == null) ...[ChatAvatar(c, size: 40, showOnline: false), const SizedBox(width: 10)],
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+              NameLine(name: title, verified: _root == null && (peer?.verified ?? false) && !c.isSaved, emoji: _root == null ? peer?.emojiStatus : null, muted: c.muted, style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800, color: p.ink)),
+              const SizedBox(height: 1),
+              Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500, color: accentSub ? p.online : p.muted)),
+            ]),
+          ),
+        ]),
+      ),
+      actions: [
+        if (c.kind == ChatKind.direct && !c.isSaved && _root == null)
+          IconButton(icon: const Icon(Icons.call_outlined), onPressed: () => context.msToast(tr('Звонки появятся в следующих версиях', 'Calls are coming soon'), icon: Icons.call_rounded)),
+        if (_root == null)
+          PopupMenuButton<String>(
+            icon: const Icon(Icons.more_vert_rounded),
+            onSelected: (v) async {
+              switch (v) {
+                case 'mute':
+                  await ms.setMuted(c, !c.muted);
+                case 'wall':
+                  if (mounted) Navigator.of(context).push(msRoute(WallpaperScreen(chatId: c.id)));
+                case 'info':
+                  _openInfo(c);
+                case 'pin':
+                  await ms.setPinned(c, !c.pinned);
+              }
+            },
+            itemBuilder: (_) => [
+              PopupMenuItem(value: 'info', child: _MenuRow(Icons.info_outline_rounded, c.kind == ChatKind.direct ? tr('Профиль', 'Profile') : tr('Информация', 'Info'))),
+              PopupMenuItem(value: 'mute', child: _MenuRow(c.muted ? Icons.volume_up_outlined : Icons.volume_off_outlined, c.muted ? tr('Включить звук', 'Unmute') : tr('Без звука', 'Mute'))),
+              PopupMenuItem(value: 'pin', child: _MenuRow(Icons.push_pin_outlined, c.pinned ? tr('Открепить', 'Unpin') : tr('Закрепить', 'Pin'))),
+              PopupMenuItem(value: 'wall', child: _MenuRow(Icons.wallpaper_rounded, tr('Обои чата', 'Chat wallpaper'))),
+            ],
+          ),
+      ],
+    );
+  }
+
+  List<Widget> _buildItems(List<MsMessage> msgs, MsChat c) {
+    final out = <Widget>[];
+    DateTime? day;
+    var unreadShown = false;
+    for (var i = 0; i < msgs.length; i++) {
+      final m = msgs[i];
+      final d = DateTime(m.createdAt.year, m.createdAt.month, m.createdAt.day);
+      if (day != d) {
+        day = d;
+        out.add(_ServiceChip(dayChip(m.createdAt)));
+      }
+      final uf = _unreadFrom;
+      if (!unreadShown && uf != null && m.createdAt.isAfter(uf) && m.senderId != _ms.uid) {
+        unreadShown = true;
+        out.add(const _UnreadDivider());
+      }
+      if (m.isSystem) {
+        out.add(_ServiceChip(m.body));
+        continue;
+      }
+      final prev = i > 0 ? msgs[i - 1] : null;
+      final next = i < msgs.length - 1 ? msgs[i + 1] : null;
+      bool same(MsMessage? o) => o != null && !o.isSystem && o.senderId == m.senderId && o.createdAt.difference(m.createdAt).inMinutes.abs() < 5 && DateTime(o.createdAt.year, o.createdAt.month, o.createdAt.day) == d;
+      out.add(MessageBubble(
+        key: ValueKey(m.clientId ?? m.id),
+        message: m,
+        chat: c,
+        firstInGroup: !same(prev),
+        lastInGroup: !same(next),
+        inThread: _root != null,
+        onReply: () {
+          setState(() {
+            _replyTo = m;
+            _editing = null;
+          });
+          _focus.requestFocus();
+        },
+        onEdit: () {
+          setState(() {
+            _editing = m;
+            _replyTo = null;
+            _text.text = m.body;
+          });
+          _focus.requestFocus();
+        },
+      ));
+    }
+    return out;
+  }
+
+  Widget _composer(MsChat c, MsPalette p) {
+    final s = MsSettings.instance;
+    final hasText = _text.text.trim().isNotEmpty;
+    final banner = _editing ?? _replyTo;
+    return Container(
+      color: p.panel,
+      child: SafeArea(
+        top: false,
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (banner != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 4, 0),
+              child: Row(children: [
+                Icon(_editing != null ? Icons.edit_rounded : Icons.reply_rounded, color: p.accent),
+                const SizedBox(width: 10),
+                Container(width: 2, height: 34, color: p.accent),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(_editing != null ? tr('Редактирование', 'Editing') : (_ms.user(banner.senderId)?.name ?? ''), style: TextStyle(color: p.accent, fontWeight: FontWeight.w800, fontSize: 14)),
+                    Text(banner.preview(), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: p.ink, fontSize: 14)),
+                  ]),
+                ),
+                IconButton(icon: Icon(Icons.close_rounded, color: p.muted), onPressed: () => setState(() {
+                      if (_editing != null) _text.clear();
+                      _editing = null;
+                      _replyTo = null;
+                    })),
+              ]),
+            ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 6, 6, 6),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+              IconButton(icon: Icon(Icons.attach_file_rounded, color: p.muted, size: 26), tooltip: tr('Фото', 'Photo'), onPressed: _attach),
+              Expanded(
+                child: Container(
+                  constraints: const BoxConstraints(minHeight: 40),
+                  decoration: BoxDecoration(color: p.dark ? const Color(0xFF242F3D) : Colors.white, borderRadius: BorderRadius.circular(20), border: Border.all(color: p.separator)),
+                  child: TextField(
+                    controller: _text,
+                    focusNode: _focus,
+                    minLines: 1,
+                    maxLines: 6,
+                    textCapitalization: TextCapitalization.sentences,
+                    textInputAction: s.sendByEnter ? TextInputAction.send : TextInputAction.newline,
+                    onSubmitted: s.sendByEnter ? (_) => _send() : null,
+                    onChanged: (_) => _ms.userTyping(c.id),
+                    style: TextStyle(fontSize: s.textSize, color: p.ink),
+                    decoration: InputDecoration(
+                      filled: false,
+                      hintText: _root != null ? tr('Комментарий', 'Comment') : (c.kind == ChatKind.channel ? tr('Публикация', 'Broadcast') : tr('Сообщение', 'Message')),
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                      suffixIcon: Icon(Icons.emoji_emotions_outlined, color: p.muted),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 4),
+              AnimatedSwitcher(
+                duration: const Duration(milliseconds: 160),
+                transitionBuilder: (w, a) => ScaleTransition(scale: a, child: w),
+                child: hasText
+                    ? IconButton.filled(
+                        key: const ValueKey('send'),
+                        style: IconButton.styleFrom(backgroundColor: p.accent),
+                        icon: Icon(_editing != null ? Icons.check_rounded : Icons.arrow_upward_rounded, color: Colors.white),
+                        onPressed: _send,
+                      )
+                    : IconButton(
+                        key: const ValueKey('mic'),
+                        icon: Icon(Icons.mic_none_rounded, color: p.muted, size: 27),
+                        onPressed: () => context.msToast(tr('Голосовые сообщения скоро появятся', 'Voice messages are coming soon'), icon: Icons.mic_rounded),
+                      ),
+              ),
+            ]),
+          ),
+        ]),
+      ),
+    );
+  }
+}
+
+class _MenuRow extends StatelessWidget {
+  const _MenuRow(this.icon, this.text);
+  final IconData icon;
+  final String text;
+  @override
+  Widget build(BuildContext context) => Row(children: [Icon(icon, size: 21, color: context.pal.muted), const SizedBox(width: 12), Text(text, style: TextStyle(color: context.pal.ink))]);
+}
+
+class _ServiceChip extends StatelessWidget {
+  const _ServiceChip(this.text);
+  final String text;
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Center(
+      child: Container(
+        margin: const EdgeInsets.symmetric(vertical: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        decoration: BoxDecoration(color: (p.dark ? Colors.black : const Color(0xFF6E8A5A)).withValues(alpha: p.dark ? .35 : .28), borderRadius: BorderRadius.circular(12)),
+        child: Text(text, style: const TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w700)),
+      ),
+    );
+  }
+}
+
+class _UnreadDivider extends StatelessWidget {
+  const _UnreadDivider();
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 8),
+      padding: const EdgeInsets.symmetric(vertical: 5),
+      color: p.panel.withValues(alpha: .85),
+      alignment: Alignment.center,
+      child: Text(tr('Непрочитанные сообщения', 'Unread messages'), style: TextStyle(color: p.muted, fontWeight: FontWeight.w700, fontSize: 13.5)),
+    );
+  }
+}
+
+class _EmptyChat extends StatelessWidget {
+  const _EmptyChat({required this.chat});
+  final MsChat chat;
+  @override
+  Widget build(BuildContext context) {
+    final ms = context.ms;
+    return Center(
+      child: GestureDetector(
+        onTap: () => ms.send(chat.id, '👋'),
+        child: Container(
+          margin: const EdgeInsets.all(32),
+          padding: const EdgeInsets.all(20),
+          decoration: BoxDecoration(color: Colors.black.withValues(alpha: .22), borderRadius: BorderRadius.circular(22)),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Text(tr('Здесь пока ничего нет…', 'No messages here yet…'), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 16)),
+            const SizedBox(height: 6),
+            Text(tr('Отправьте сообщение или нажмите на приветствие.', 'Send a message or tap the greeting below.'), textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontSize: 14)),
+            const SizedBox(height: 10),
+            const Text('👋', style: TextStyle(fontSize: 64)),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+/// Нижняя панель канала для подписчиков (как в Telegram: «Без звука»).
+class _ChannelBar extends StatelessWidget {
+  const _ChannelBar({required this.chat});
+  final MsChat chat;
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final ms = context.ms;
+    return Material(
+      color: p.panel,
+      child: SafeArea(
+        top: false,
+        child: InkWell(
+          onTap: () => ms.setMuted(chat, !chat.muted),
+          child: SizedBox(
+            height: 50,
+            child: Center(child: Text(chat.muted ? tr('Включить звук', 'Unmute') : tr('Без звука', 'Mute'), style: TextStyle(color: p.accent, fontSize: 16, fontWeight: FontWeight.w800))),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Пост, к которому открыты комментарии.
+class _ThreadRootCard extends StatelessWidget {
+  const _ThreadRootCard({required this.root, required this.chat});
+  final MsMessage root;
+  final MsChat chat;
+  @override
+  Widget build(BuildContext context) => Column(children: [
+        MessageBubble(message: root, chat: chat, firstInGroup: true, lastInGroup: true, onReply: () {}, onEdit: () {}, inThread: true, isRootPreview: true),
+        _ServiceChip(tr('Начало обсуждения', 'Discussion started')),
+      ]);
+}
+
+bool _onlyEmoji(String s) {
+  final t = s.replaceAll(RegExp(r'\s'), '');
+  if (t.isEmpty || t.runes.length > 8) return false;
+  for (final r in t.runes) {
+    final emoji = (r >= 0x1F000 && r <= 0x1FAFF) || (r >= 0x2600 && r <= 0x27BF) || (r >= 0x2190 && r <= 0x21FF) ||
+        (r >= 0x2B00 && r <= 0x2BFF) || r == 0x200D || r == 0xFE0F || r == 0x2764 || r == 0x00A9 || r == 0x00AE || (r >= 0xE0020 && r <= 0xE007F);
+    if (!emoji) return false;
+  }
+  return true;
+}
+
+class MessageBubble extends StatefulWidget {
+  const MessageBubble({super.key, required this.message, required this.chat, required this.firstInGroup, required this.lastInGroup, required this.onReply, required this.onEdit, this.inThread = false, this.isRootPreview = false});
+  final MsMessage message;
+  final MsChat chat;
+  final bool firstInGroup, lastInGroup, inThread, isRootPreview;
+  final VoidCallback onReply, onEdit;
+  @override
+  State<MessageBubble> createState() => _MessageBubbleState();
+}
+
+class _MessageBubbleState extends State<MessageBubble> {
+  double _dx = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    final ms = context.ms;
+    final p = context.pal;
+    final s = MsSettings.instance;
+    final m = widget.message;
+    final c = widget.chat;
+    final post = c.kind == ChatKind.channel && m.threadRootId == null;
+    final out = m.senderId == ms.uid && !post;
+    final showName = (c.kind == ChatKind.group || (widget.inThread && !widget.isRootPreview) || post) && !out && widget.firstInGroup;
+    final showAvatar = c.kind == ChatKind.group && !out || (widget.inThread && !out && !widget.isRootPreview);
+    final sender = ms.user(m.senderId);
+    final width = MediaQuery.sizeOf(context).width;
+    final maxW = post ? width * .88 : width * .78;
+    final r = Radius.circular(s.bubbleRadius);
+    final small = Radius.circular(s.bubbleRadius * .3);
+    final bg = out ? p.bubbleOut : p.bubbleIn;
+    final ink = out ? p.outInk : p.inInk;
+    final meta = out ? p.outMeta : p.inMeta;
+    final big = s.largeEmoji && m.kind == 'text' && !m.isDeleted && _onlyEmoji(m.body);
+    final state = ms.stateOf(m);
+
+    final timeRow = Row(mainAxisSize: MainAxisSize.min, children: [
+      if (post && m.views > 0) ...[Icon(Icons.visibility_outlined, size: 14, color: meta), const SizedBox(width: 3), Text(compactCount(m.views), style: TextStyle(fontSize: 12, color: meta)), const SizedBox(width: 6)],
+      if (m.editedAt != null && !m.isDeleted) Text('${tr('изм.', 'edited')} ', style: TextStyle(fontSize: 12, color: meta)),
+      Text(hm(m.createdAt), style: TextStyle(fontSize: 12, color: meta)),
+      if (out) ...[const SizedBox(width: 3), SendTicks(state, color: meta, size: 16)],
+    ]);
+
+    Widget content;
+    if (m.isDeleted) {
+      content = Text(tr('Сообщение удалено', 'Message deleted'), style: TextStyle(fontStyle: FontStyle.italic, color: meta, fontSize: s.textSize - 1));
+    } else if (big) {
+      content = Text(m.body, style: TextStyle(fontSize: m.body.runes.length <= 2 ? 56 : 40));
+    } else {
+      content = Text.rich(
+        TextSpan(children: [
+          TextSpan(text: m.body),
+          // место под время справа внизу, как в Telegram
+          WidgetSpan(child: SizedBox(width: out ? 64 : (post && m.views > 0 ? 100 : 44), height: 10)),
+        ]),
+        style: TextStyle(fontSize: s.textSize, color: ink, height: 1.3),
+      );
+    }
+
+    final reply = m.replyToId == null ? null : ms.messagesFor(m.chatId, m.threadRootId).where((x) => x.id == m.replyToId).firstOrNull;
+    final hasImage = m.isImage && !m.isDeleted;
+
+    Widget bubble = Container(
+      constraints: BoxConstraints(maxWidth: maxW),
+      decoration: big
+          ? null
+          : BoxDecoration(
+              color: bg,
+              borderRadius: BorderRadius.only(
+                topLeft: out || widget.firstInGroup ? r : small,
+                bottomLeft: out ? r : (widget.lastInGroup ? small : small),
+                topRight: !out || widget.firstInGroup ? r : small,
+                bottomRight: out ? (widget.lastInGroup ? small : small) : r,
+              ),
+              boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: p.dark ? .18 : .07), blurRadius: 1.5, offset: const Offset(0, 1))],
+            ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+        if (hasImage) _BubbleImage(m, maxW: maxW),
+        Padding(
+          padding: big ? EdgeInsets.zero : EdgeInsets.fromLTRB(10, showName || reply != null ? 6 : (hasImage ? 6 : 6), 9, 6),
+          child: Stack(children: [
+            Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+              if (showName)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 2),
+                  child: NameLine(
+                    name: post ? c.title : (sender?.name ?? '…'),
+                    verified: !post && (sender?.verified ?? false),
+                    style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800, color: post ? p.accent : peerColor(m.senderId)),
+                  ),
+                ),
+              if (reply != null) _ReplyQuote(reply, out: out),
+              if (!(hasImage && m.body.isEmpty)) content,
+              if (hasImage && m.body.isEmpty) const SizedBox(height: 14),
+              if (m.reactionList.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6, bottom: 2), child: _Reactions(m, out: out)),
+            ]),
+            Positioned(right: 0, bottom: 0, child: big ? Container(padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2), decoration: BoxDecoration(color: Colors.black.withValues(alpha: .25), borderRadius: BorderRadius.circular(10)), child: DefaultTextStyle.merge(style: const TextStyle(color: Colors.white), child: timeRow)) : timeRow),
+          ]),
+        ),
+        if (post && !widget.inThread && c.commentsEnabled) _CommentsBar(m, chat: c),
+      ]),
+    );
+
+    if (m.state == SendState.failed) {
+      bubble = Row(mainAxisSize: MainAxisSize.min, children: [
+        IconButton(icon: Icon(Icons.error_rounded, color: p.danger), tooltip: tr('Повторить', 'Retry'), onPressed: () => ms.retry(m)),
+        Flexible(child: bubble),
+      ]);
+    }
+
+    final row = Row(
+      mainAxisAlignment: out ? MainAxisAlignment.end : MainAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        if (showAvatar)
+          Padding(
+            padding: const EdgeInsets.only(right: 6),
+            child: widget.lastInGroup
+                ? GestureDetector(onTap: () => Navigator.of(context).push(msRoute(UserProfileScreen(userId: m.senderId))), child: MsAvatar.user(sender, size: 36))
+                : const SizedBox(width: 36),
+          ),
+        Flexible(child: bubble),
+      ],
+    );
+
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onLongPress: widget.isRootPreview ? null : () => _actions(context),
+      onDoubleTap: m.isDeleted || widget.isRootPreview ? null : () => ms.toggleReaction(m, '❤️'),
+      onHorizontalDragUpdate: m.isDeleted || widget.isRootPreview ? null : (d) => setState(() => _dx = (_dx + d.delta.dx).clamp(-70, 0)),
+      onHorizontalDragEnd: (_) {
+        if (_dx < -50) widget.onReply();
+        setState(() => _dx = 0);
+      },
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(8, widget.firstInGroup ? 4 : 1.5, 8, widget.lastInGroup ? 4 : 1.5),
+        child: Stack(alignment: Alignment.centerRight, children: [
+          if (_dx < -10) Padding(padding: const EdgeInsets.only(right: 8), child: CircleAvatar(radius: 15, backgroundColor: Colors.black26, child: Icon(Icons.reply_rounded, size: 18, color: Colors.white.withValues(alpha: (-_dx / 50).clamp(0, 1))))),
+          AnimatedContainer(duration: Duration(milliseconds: _dx == 0 ? 180 : 0), transform: Matrix4.translationValues(_dx, 0, 0), child: row),
+        ]),
+      ),
+    );
+  }
+
+  Future<void> _actions(BuildContext context) async {
+    final ms = context.msRead;
+    final m = widget.message;
+    final p = context.pal;
+    final mine = m.senderId == ms.uid;
+    final canDelete = mine || widget.chat.role.canManage;
+    HapticFeedback.mediumImpact();
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      builder: (s) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(10),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            if (!m.isDeleted)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                decoration: BoxDecoration(color: p.card, borderRadius: BorderRadius.circular(30), boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: .15), blurRadius: 12)]),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  for (final e in quickReactions)
+                    InkResponse(
+                      onTap: () => Navigator.pop(s, 'react:$e'),
+                      child: Padding(padding: const EdgeInsets.all(6), child: Text(e, style: TextStyle(fontSize: m.reactions[e]?.contains(ms.uid) == true ? 30 : 26))),
+                    ),
+                ]),
+              ),
+            const SizedBox(height: 10),
+            Material(
+              color: p.card,
+              borderRadius: BorderRadius.circular(16),
+              clipBehavior: Clip.antiAlias,
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                if (!m.isDeleted && m.state != SendState.failed) ListTile(leading: const Icon(Icons.reply_rounded), title: Text(tr('Ответить', 'Reply')), onTap: () => Navigator.pop(s, 'reply')),
+                if (!m.isDeleted && m.body.isNotEmpty) ListTile(leading: const Icon(Icons.copy_rounded), title: Text(tr('Копировать', 'Copy')), onTap: () => Navigator.pop(s, 'copy')),
+                if (mine && !m.isDeleted && m.kind == 'text' && m.state != SendState.pending) ListTile(leading: const Icon(Icons.edit_outlined), title: Text(tr('Изменить', 'Edit')), onTap: () => Navigator.pop(s, 'edit')),
+                if (m.state == SendState.failed) ListTile(leading: const Icon(Icons.refresh_rounded), title: Text(tr('Отправить снова', 'Resend')), onTap: () => Navigator.pop(s, 'retry')),
+                if (canDelete && !m.isDeleted) ListTile(leading: Icon(Icons.delete_outline_rounded, color: p.danger), title: Text(tr('Удалить', 'Delete'), style: TextStyle(color: p.danger)), onTap: () => Navigator.pop(s, 'delete')),
+              ]),
+            ),
+          ]),
+        ),
+      ),
+    );
+    if (choice == null || !context.mounted) return;
+    try {
+      if (choice.startsWith('react:')) {
+        await ms.toggleReaction(m, choice.substring(6));
+      } else if (choice == 'reply') {
+        widget.onReply();
+      } else if (choice == 'copy') {
+        await Clipboard.setData(ClipboardData(text: m.body));
+        if (context.mounted) context.msToast(tr('Скопировано', 'Copied'), icon: Icons.copy_rounded);
+      } else if (choice == 'edit') {
+        widget.onEdit();
+      } else if (choice == 'retry') {
+        await ms.retry(m);
+      } else if (choice == 'delete') {
+        await ms.delete(m);
+      }
+    } catch (e) {
+      if (context.mounted) context.msToast(errorText(e));
+    }
+  }
+}
+
+class _ReplyQuote extends StatelessWidget {
+  const _ReplyQuote(this.m, {required this.out});
+  final MsMessage m;
+  final bool out;
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final color = out ? p.outMeta : peerColor(m.senderId);
+    return Container(
+      margin: const EdgeInsets.only(bottom: 4),
+      padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
+      decoration: BoxDecoration(color: color.withValues(alpha: .12), borderRadius: BorderRadius.circular(6), border: Border(left: BorderSide(color: color, width: 3))),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+        Text(context.ms.user(m.senderId)?.name ?? '', style: TextStyle(color: color, fontWeight: FontWeight.w800, fontSize: 13.5)),
+        Text(m.preview(), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 14, color: out ? p.outInk : p.inInk)),
+      ]),
+    );
+  }
+}
+
+class _Reactions extends StatelessWidget {
+  const _Reactions(this.m, {required this.out});
+  final MsMessage m;
+  final bool out;
+  @override
+  Widget build(BuildContext context) {
+    final ms = context.ms;
+    final p = context.pal;
+    return Wrap(spacing: 5, runSpacing: 5, children: [
+      for (final r in m.reactionList)
+        GestureDetector(
+          onTap: () => ms.toggleReaction(m, r.emoji),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            decoration: BoxDecoration(
+              color: r.userIds.contains(ms.uid) ? (out ? p.outMeta : p.accent) : (out ? p.outMeta : p.accent).withValues(alpha: .14),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Text(r.emoji, style: const TextStyle(fontSize: 15)),
+              const SizedBox(width: 4),
+              Text(compactCount(r.count), style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: r.userIds.contains(ms.uid) ? Colors.white : (out ? p.outMeta : p.accent))),
+            ]),
+          ),
+        ),
+    ]);
+  }
+}
+
+class _CommentsBar extends StatelessWidget {
+  const _CommentsBar(this.m, {required this.chat});
+  final MsMessage m;
+  final MsChat chat;
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final n = m.commentsCount;
+    final comments = context.ms.messagesFor(chat.id, m.id);
+    final faces = {for (final c in comments) c.senderId}.take(3).toList();
+    return InkWell(
+      onTap: () => Navigator.of(context).push(msRoute(ChatScreen(chatId: chat.id, threadRoot: m))),
+      child: Container(
+        decoration: BoxDecoration(border: Border(top: BorderSide(color: p.separator, width: .6))),
+        padding: const EdgeInsets.fromLTRB(10, 9, 8, 9),
+        child: Row(children: [
+          if (faces.isEmpty)
+            Icon(Icons.forum_outlined, size: 20, color: p.accent)
+          else
+            SizedBox(
+              width: 18.0 * faces.length + 8,
+              height: 24,
+              child: Stack(children: [
+                for (var i = 0; i < faces.length; i++)
+                  Positioned(left: i * 18.0, child: Container(decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: p.bubbleIn, width: 2)), child: MsAvatar.user(context.ms.user(faces[i]), size: 22))),
+              ]),
+            ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              n == 0 ? tr('Прокомментировать', 'Leave a comment') : tr('$n ${plural(n, 'комментарий', 'комментария', 'комментариев')}', '$n comments'),
+              style: TextStyle(color: p.accent, fontWeight: FontWeight.w700, fontSize: 15),
+            ),
+          ),
+          Icon(Icons.chevron_right_rounded, color: p.accent),
+        ]),
+      ),
+    );
+  }
+}
+
+class _BubbleImage extends StatelessWidget {
+  const _BubbleImage(this.m, {required this.maxW});
+  final MsMessage m;
+  final double maxW;
+  @override
+  Widget build(BuildContext context) {
+    final w = (m.mediaMeta['w'] as num?)?.toDouble() ?? 4;
+    final h = (m.mediaMeta['h'] as num?)?.toDouble() ?? 3;
+    final ratio = (w / h).clamp(.6, 2.0);
+    Widget img;
+    final url = m.mediaUrl ?? '';
+    if (m.localBytes != null) {
+      img = Image.memory(Uint8List.fromList(m.localBytes!), fit: BoxFit.cover);
+    } else if (url.startsWith('asset:')) {
+      img = Image.asset(url.substring(6), fit: BoxFit.cover);
+    } else if (url.startsWith('http')) {
+      img = Image.network(url, fit: BoxFit.cover, loadingBuilder: (c, child, prog) => prog == null ? child : ColoredBox(color: Colors.black12, child: Center(child: CircularProgressIndicator(color: context.pal.accent))));
+    } else {
+      img = const ColoredBox(color: Colors.black12);
+    }
+    return GestureDetector(
+      onTap: () => Navigator.of(context).push(PageRouteBuilder<void>(
+        opaque: false,
+        barrierColor: Colors.black,
+        pageBuilder: (c, a, _) => FadeTransition(opacity: a, child: GestureDetector(onTap: () => Navigator.pop(c), child: InteractiveViewer(maxScale: 5, child: Center(child: img)))),
+      )),
+      child: SizedBox(
+        width: maxW,
+        height: maxW / ratio,
+        child: Stack(fit: StackFit.expand, children: [
+          img,
+          if (m.state == SendState.pending) Container(color: Colors.black26, child: const Center(child: CircularProgressIndicator(color: Colors.white))),
+        ]),
+      ),
+    );
+  }
+}

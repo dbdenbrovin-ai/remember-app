@@ -1,3 +1,5 @@
+import 'dart:ui' show Color;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
@@ -14,6 +16,10 @@ class Reminders {
   bool _ready = false;
   bool enabled = true;
 
+  /// Нажатие на уведомление (payload вида `remsg:<chatId>`).
+  void Function(String? payload)? onTap;
+  String? launchPayload;
+
   Future<void> init() async {
     try {
       tzdata.initializeTimeZones();
@@ -24,7 +30,12 @@ class Reminders {
       const android = AndroidInitializationSettings('@mipmap/ic_launcher');
       const ios = DarwinInitializationSettings(
           requestAlertPermission: false, requestBadgePermission: false, requestSoundPermission: false);
-      await _plugin.initialize(settings: const InitializationSettings(android: android, iOS: ios));
+      await _plugin.initialize(
+        settings: const InitializationSettings(android: android, iOS: ios),
+        onDidReceiveNotificationResponse: (r) => onTap?.call(r.payload),
+      );
+      final launch = await _plugin.getNotificationAppLaunchDetails();
+      if (launch?.didNotificationLaunchApp == true) launchPayload = launch!.notificationResponse?.payload;
       final p = await SharedPreferences.getInstance();
       enabled = p.getBool('reminders') ?? true;
       _ready = true;
@@ -113,6 +124,50 @@ class Reminders {
       );
     } catch (e) {
       debugPrint('activity notification: $e');
+    }
+  }
+
+  /// Уведомление о новом сообщении REMsg (группируется по чату).
+  Future<void> showMessage({
+    required String chatId,
+    required String title,
+    required String body,
+    required int badge,
+    required bool sound,
+    required bool vibrate,
+  }) async {
+    if (!_ready) return;
+    try {
+      await _plugin.show(
+        id: _nid('remsg:$chatId'),
+        title: title,
+        body: body,
+        payload: 'remsg:$chatId',
+        notificationDetails: NotificationDetails(
+          android: AndroidNotificationDetails(
+            sound ? 'remsg_messages' : 'remsg_messages_silent',
+            sound ? 'Сообщения REMsg' : 'Сообщения REMsg (без звука)',
+            channelDescription: 'Новые сообщения в чатах, группах и каналах',
+            importance: Importance.high,
+            priority: Priority.high,
+            playSound: sound,
+            enableVibration: vibrate,
+            groupKey: 'remsg',
+            category: AndroidNotificationCategory.message,
+            styleInformation: BigTextStyleInformation(body, contentTitle: title),
+            color: const Color(0xFF3390EC),
+          ),
+          iOS: DarwinNotificationDetails(
+            presentAlert: true,
+            presentBadge: badge > 0,
+            presentSound: sound,
+            badgeNumber: badge > 0 ? badge : null,
+            threadIdentifier: 'remsg:$chatId',
+          ),
+        ),
+      );
+    } catch (e) {
+      debugPrint('remsg notification: $e');
     }
   }
 }
