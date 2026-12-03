@@ -27,16 +27,25 @@ extension MsCtx on BuildContext {
     final p = MsPalette.of(this);
     ScaffoldMessenger.of(this)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(
-        behavior: SnackBarBehavior.floating,
-        backgroundColor: p.dark ? const Color(0xFF2B3A4A) : const Color(0xEE2C2C2E),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-        content: Row(children: [
-          Icon(icon, color: Colors.white, size: 20),
-          const SizedBox(width: 12),
-          Expanded(child: Text(text, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600))),
-        ]),
-      ));
+      ..showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: p.dark ? const Color(0xFF2B3A4A) : const Color(0xEE2C2C2E),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          content: Row(
+            children: [
+              Icon(icon, color: Colors.white, size: 20),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  text,
+                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
   }
 }
 
@@ -121,28 +130,39 @@ String membersLabel(MsChat c) {
 const avatarFrames = ['none', 'accent', 'gradient', 'rainbow', 'gold', 'neon', 'dashed', 'double'];
 
 String frameTitle(String f) => switch (f) {
-      'accent' => tr('Акцент', 'Accent'),
-      'gradient' => tr('Градиент', 'Gradient'),
-      'rainbow' => tr('Радуга', 'Rainbow'),
-      'gold' => tr('Золото', 'Gold'),
-      'neon' => tr('Неон', 'Neon'),
-      'dashed' => tr('Штрих', 'Dashed'),
-      'double' => tr('Двойная', 'Double'),
-      _ => tr('Без рамки', 'None'),
-    };
+  'accent' => tr('Акцент', 'Accent'),
+  'gradient' => tr('Градиент', 'Gradient'),
+  'rainbow' => tr('Радуга', 'Rainbow'),
+  'gold' => tr('Золото', 'Gold'),
+  'neon' => tr('Неон', 'Neon'),
+  'dashed' => tr('Штрих', 'Dashed'),
+  'double' => tr('Двойная', 'Double'),
+  _ => tr('Без рамки', 'None'),
+};
 
 class MsAvatar extends StatelessWidget {
-  const MsAvatar({super.key, required this.name, this.url, this.color = '#3390EC', this.size = 54, this.frame = 'none', this.accent, this.icon, this.online = false, this.emoji});
+  const MsAvatar({
+    super.key,
+    required this.name,
+    this.url,
+    this.color = '#3390EC',
+    this.size = 54,
+    this.frame = 'none',
+    this.accent,
+    this.icon,
+    this.online = false,
+    this.emoji,
+  });
 
   factory MsAvatar.user(MsUser? u, {double size = 54, bool showFrame = false, bool showOnline = false}) => MsAvatar(
-        name: u?.name ?? '?',
-        url: u?.avatarUrl,
-        color: u?.avatarColor ?? '#3390EC',
-        size: size,
-        frame: showFrame ? (u?.frame ?? 'none') : 'none',
-        accent: u == null ? null : hexColor(u.accent),
-        online: showOnline && (u?.online ?? false),
-      );
+    name: u?.name ?? '?',
+    url: u?.avatarUrl,
+    color: u?.avatarColor ?? '#3390EC',
+    size: size,
+    frame: showFrame ? (u?.frame ?? 'none') : 'none',
+    accent: u == null ? null : hexColor(u.accent),
+    online: showOnline && (u?.online ?? false),
+  );
 
   final String name;
   final String? url;
@@ -176,8 +196,11 @@ class MsAvatar extends StatelessWidget {
       child: icon != null
           ? Icon(icon, color: Colors.white, size: size * .5)
           : emoji != null
-              ? Text(emoji!, style: TextStyle(fontSize: size * .48))
-              : Text(_initials, style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: size * .38, height: 1)),
+          ? Text(emoji!, style: TextStyle(fontSize: size * .48))
+          : Text(
+              _initials,
+              style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: size * .38, height: 1),
+            ),
     );
     Widget img = fallback;
     final u = url;
@@ -186,16 +209,33 @@ class MsAvatar extends StatelessWidget {
       final Widget pic = u.startsWith('file:')
           ? Image.file(File(u.substring(5)), fit: BoxFit.cover, width: size, height: size)
           : u.startsWith('asset:')
-              ? Image.asset(u.substring(6), fit: BoxFit.cover, width: size, height: size)
-              : Image.network(u, fit: BoxFit.cover, width: size, height: size, cacheWidth: (size * dpr).round(), gaplessPlayback: true, errorBuilder: (_, _, _) => fallback);
-      img = ClipOval(child: SizedBox(width: size, height: size, child: pic));
+          ? Image.asset(u.substring(6), fit: BoxFit.cover, width: size, height: size)
+          : Image.network(
+              u,
+              fit: BoxFit.cover,
+              width: size,
+              height: size,
+              cacheWidth: (size * dpr).round(),
+              gaplessPlayback: true,
+              errorBuilder: (_, _, _) => fallback,
+            );
+      img = ClipOval(
+        child: SizedBox(width: size, height: size, child: pic),
+      );
     }
     Widget out = img;
     if (frame != 'none') {
       final pad = size * (frame == 'double' ? .12 : .085);
       out = CustomPaint(
         painter: _FramePainter(frame, accent ?? MsPalette.of(context).accent, MsPalette.of(context).bg),
-        child: Padding(padding: EdgeInsets.all(pad), child: SizedBox(width: size - pad * 2, height: size - pad * 2, child: FittedBox(child: img))),
+        child: Padding(
+          padding: EdgeInsets.all(pad),
+          child: SizedBox(
+            width: size - pad * 2,
+            height: size - pad * 2,
+            child: FittedBox(child: img),
+          ),
+        ),
       );
       out = SizedBox(width: size, height: size, child: out);
     }
@@ -204,18 +244,25 @@ class MsAvatar extends StatelessWidget {
     return SizedBox(
       width: size,
       height: size,
-      child: Stack(clipBehavior: Clip.none, children: [
-        out,
-        Positioned(
-          right: 0,
-          bottom: 0,
-          child: Container(
-            width: dot,
-            height: dot,
-            decoration: BoxDecoration(color: const Color(0xFF4FCE5D), shape: BoxShape.circle, border: Border.all(color: MsPalette.of(context).bg, width: dot * .2)),
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          out,
+          Positioned(
+            right: 0,
+            bottom: 0,
+            child: Container(
+              width: dot,
+              height: dot,
+              decoration: BoxDecoration(
+                color: const Color(0xFF4FCE5D),
+                shape: BoxShape.circle,
+                border: Border.all(color: MsPalette.of(context).bg, width: dot * .2),
+              ),
+            ),
           ),
-        ),
-      ]),
+        ],
+      ),
     );
   }
 }
@@ -239,17 +286,25 @@ class _FramePainter extends CustomPainter {
       case 'accent':
         p.color = accent;
       case 'gradient':
-        p.shader = SweepGradient(colors: [accent, Color.lerp(accent, Colors.pinkAccent, .6)!, Color.lerp(accent, Colors.cyanAccent, .5)!, accent]).createShader(rect);
+        p.shader = SweepGradient(colors: [accent, Color.lerp(accent, Colors.pinkAccent, .6)!, Color.lerp(accent, Colors.cyanAccent, .5)!, accent])
+            .createShader(rect);
       case 'rainbow':
-        p.shader = const SweepGradient(colors: [Color(0xFFFF5F6D), Color(0xFFFFC371), Color(0xFF7BE495), Color(0xFF4FACFE), Color(0xFFB06AB3), Color(0xFFFF5F6D)]).createShader(rect);
+        p.shader = const SweepGradient(
+          colors: [Color(0xFFFF5F6D), Color(0xFFFFC371), Color(0xFF7BE495), Color(0xFF4FACFE), Color(0xFFB06AB3), Color(0xFFFF5F6D)],
+        ).createShader(rect);
       case 'gold':
-        p.shader = const SweepGradient(colors: [Color(0xFFF7D774), Color(0xFFC8962E), Color(0xFFFFF1B8), Color(0xFFB8860B), Color(0xFFF7D774)]).createShader(rect);
+        p.shader = const SweepGradient(colors: [Color(0xFFF7D774), Color(0xFFC8962E), Color(0xFFFFF1B8), Color(0xFFB8860B), Color(0xFFF7D774)])
+            .createShader(rect);
       case 'neon':
-        canvas.drawCircle(c, r - stroke, Paint()
-          ..color = accent.withValues(alpha: .55)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = stroke * 1.4
-          ..maskFilter = MaskFilter.blur(BlurStyle.normal, stroke));
+        canvas.drawCircle(
+          c,
+          r - stroke,
+          Paint()
+            ..color = accent.withValues(alpha: .55)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = stroke * 1.4
+            ..maskFilter = MaskFilter.blur(BlurStyle.normal, stroke),
+        );
         p.color = Color.lerp(accent, Colors.white, .35)!;
       case 'dashed':
         p.color = accent;
@@ -294,9 +349,9 @@ class VerifiedMark extends StatelessWidget {
   final Color? color;
   @override
   Widget build(BuildContext context) => Tooltip(
-        message: tr('Подтверждённый аккаунт', 'Verified account'),
-        child: Icon(Icons.verified_rounded, size: size, color: color ?? const Color(0xFF3390EC)),
-      );
+    message: tr('Подтверждённый аккаунт', 'Verified account'),
+    child: Icon(Icons.verified_rounded, size: size, color: color ?? const Color(0xFF3390EC)),
+  );
 }
 
 class UnreadBadge extends StatelessWidget {
@@ -312,7 +367,10 @@ class UnreadBadge extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 7),
       decoration: BoxDecoration(color: muted ? p.badgeMuted : p.accent, borderRadius: BorderRadius.circular(11)),
       alignment: Alignment.center,
-      child: Text(count > 999 ? '${count ~/ 1000}K' : '$count', style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w800, height: 1)),
+      child: Text(
+        count > 999 ? '${count ~/ 1000}K' : '$count',
+        style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w800, height: 1),
+      ),
     );
   }
 }
@@ -329,13 +387,18 @@ class NameLine extends StatelessWidget {
   Widget build(BuildContext context) {
     final st = style ?? TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700, color: context.pal.ink);
     final fs = st.fontSize ?? 16;
-    return Row(mainAxisSize: MainAxisSize.min, children: [
-      if (icon != null) ...[Icon(icon, size: fs * .95, color: st.color), const SizedBox(width: 3)],
-      Flexible(child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: st)),
-      if (verified) ...[SizedBox(width: fs * .22), VerifiedMark(size: fs * 1.02, color: context.pal.accent)],
-      if (emoji != null && emoji!.isNotEmpty) ...[SizedBox(width: fs * .2), Text(emoji!, style: TextStyle(fontSize: fs * .95))],
-      if (muted) ...[SizedBox(width: fs * .2), Icon(Icons.volume_off_rounded, size: fs * .85, color: context.pal.muted)],
-    ]);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (icon != null) ...[Icon(icon, size: fs * .95, color: st.color), const SizedBox(width: 3)],
+        Flexible(
+          child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: st),
+        ),
+        if (verified) ...[SizedBox(width: fs * .22), VerifiedMark(size: fs * 1.02, color: context.pal.accent)],
+        if (emoji != null && emoji!.isNotEmpty) ...[SizedBox(width: fs * .2), Text(emoji!, style: TextStyle(fontSize: fs * .95))],
+        if (muted) ...[SizedBox(width: fs * .2), Icon(Icons.volume_off_rounded, size: fs * .85, color: context.pal.muted)],
+      ],
+    );
   }
 }
 
@@ -373,27 +436,53 @@ class MsSection extends StatelessWidget {
     }
     return Padding(
       padding: EdgeInsets.fromLTRB(ios ? 16 : 0, 6, ios ? 16 : 0, 8),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        if (title != null)
-          Padding(
-            padding: EdgeInsets.fromLTRB(ios ? 16 : 18, 10, 16, 6),
-            child: Text(ios ? title!.toUpperCase() : title!, style: TextStyle(fontSize: ios ? 13 : 14.5, fontWeight: ios ? FontWeight.w600 : FontWeight.w800, color: ios ? p.muted : p.accent, letterSpacing: ios ? .3 : 0)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (title != null)
+            Padding(
+              padding: EdgeInsets.fromLTRB(ios ? 16 : 18, 10, 16, 6),
+              child: Text(
+                ios ? title!.toUpperCase() : title!,
+                style: TextStyle(
+                  fontSize: ios ? 13 : 14.5,
+                  fontWeight: ios ? FontWeight.w600 : FontWeight.w800,
+                  color: ios ? p.muted : p.accent,
+                  letterSpacing: ios ? .3 : 0,
+                ),
+              ),
+            ),
+          Material(
+            color: p.card,
+            borderRadius: BorderRadius.circular(ios ? 12 : 0),
+            clipBehavior: Clip.antiAlias,
+            child: Column(children: items),
           ),
-        Material(
-          color: p.card,
-          borderRadius: BorderRadius.circular(ios ? 12 : 0),
-          clipBehavior: Clip.antiAlias,
-          child: Column(children: items),
-        ),
-        if (footer != null) Padding(padding: EdgeInsets.fromLTRB(ios ? 16 : 18, 7, 16, 0), child: Text(footer!, style: TextStyle(fontSize: 13, color: p.muted, height: 1.3))),
-      ]),
+          if (footer != null)
+            Padding(
+              padding: EdgeInsets.fromLTRB(ios ? 16 : 18, 7, 16, 0),
+              child: Text(footer!, style: TextStyle(fontSize: 13, color: p.muted, height: 1.3)),
+            ),
+        ],
+      ),
     );
   }
 }
 
 /// Строка настроек: цветная иконка-плашка, заголовок, значение, стрелка.
 class MsTile extends StatelessWidget {
-  const MsTile({super.key, required this.title, this.icon, this.iconColor, this.value, this.subtitle, this.onTap, this.trailing, this.danger = false, this.dense = false});
+  const MsTile({
+    super.key,
+    required this.title,
+    this.icon,
+    this.iconColor,
+    this.value,
+    this.subtitle,
+    this.onTap,
+    this.trailing,
+    this.danger = false,
+    this.dense = false,
+  });
   final String title;
   final IconData? icon;
   final Color? iconColor;
@@ -410,25 +499,48 @@ class MsTile extends StatelessWidget {
         constraints: BoxConstraints(minHeight: dense ? 44 : 50),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-          child: Row(children: [
-            if (icon != null) ...[
-              Container(
-                width: 30,
-                height: 30,
-                decoration: BoxDecoration(color: iconColor ?? p.accent, borderRadius: BorderRadius.circular(8)),
-                child: Icon(icon, color: Colors.white, size: 19),
+          child: Row(
+            children: [
+              if (icon != null) ...[
+                Container(
+                  width: 30,
+                  height: 30,
+                  decoration: BoxDecoration(color: iconColor ?? p.accent, borderRadius: BorderRadius.circular(8)),
+                  child: Icon(icon, color: Colors.white, size: 19),
+                ),
+                const SizedBox(width: 14),
+              ],
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      title,
+                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: danger ? p.danger : p.ink),
+                    ),
+                    if (subtitle != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Text(subtitle!, style: TextStyle(fontSize: 13, color: p.muted)),
+                      ),
+                  ],
+                ),
               ),
-              const SizedBox(width: 14),
+              if (value != null)
+                Padding(
+                  padding: const EdgeInsets.only(left: 8),
+                  child: Text(value!, style: TextStyle(fontSize: 15.5, color: p.muted)),
+                ),
+              if (trailing != null)
+                trailing!
+              else if (onTap != null)
+                Padding(
+                  padding: const EdgeInsets.only(left: 6),
+                  child: Icon(Icons.chevron_right_rounded, color: p.muted.withValues(alpha: .6)),
+                ),
             ],
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                Text(title, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: danger ? p.danger : p.ink)),
-                if (subtitle != null) Padding(padding: const EdgeInsets.only(top: 2), child: Text(subtitle!, style: TextStyle(fontSize: 13, color: p.muted))),
-              ]),
-            ),
-            if (value != null) Padding(padding: const EdgeInsets.only(left: 8), child: Text(value!, style: TextStyle(fontSize: 15.5, color: p.muted))),
-            if (trailing != null) trailing! else if (onTap != null) Padding(padding: const EdgeInsets.only(left: 6), child: Icon(Icons.chevron_right_rounded, color: p.muted.withValues(alpha: .6))),
-          ]),
+          ),
         ),
       ),
     );
@@ -445,13 +557,13 @@ class MsSwitchTile extends StatelessWidget {
   final Color? iconColor;
   @override
   Widget build(BuildContext context) => MsTile(
-        title: title,
-        subtitle: subtitle,
-        icon: icon,
-        iconColor: iconColor,
-        onTap: () => onChanged(!value),
-        trailing: Switch.adaptive(value: value, onChanged: onChanged, activeTrackColor: context.pal.accent),
-      );
+    title: title,
+    subtitle: subtitle,
+    icon: icon,
+    iconColor: iconColor,
+    onTap: () => onChanged(!value),
+    trailing: Switch.adaptive(value: value, onChanged: onChanged, activeTrackColor: context.pal.accent),
+  );
 }
 
 /// Варианты выбора (радио) в стиле Telegram.
@@ -461,17 +573,75 @@ Future<String?> pickOption(BuildContext context, String title, List<(String, Str
     context: context,
     showDragHandle: true,
     builder: (c) => SafeArea(
-      child: Column(mainAxisSize: MainAxisSize.min, children: [
-        Text(title, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: p.ink)),
-        const SizedBox(height: 8),
-        for (final (id, label) in options)
-          ListTile(
-            title: Text(label, style: TextStyle(color: p.ink, fontWeight: FontWeight.w600)),
-            trailing: id == current ? Icon(Icons.check_rounded, color: p.accent) : null,
-            onTap: () => Navigator.pop(c, id),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            title,
+            style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: p.ink),
           ),
-        const SizedBox(height: 8),
-      ]),
+          const SizedBox(height: 8),
+          for (final (id, label) in options)
+            ListTile(
+              title: Text(
+                label,
+                style: TextStyle(color: p.ink, fontWeight: FontWeight.w600),
+              ),
+              trailing: id == current ? Icon(Icons.check_rounded, color: p.accent) : null,
+              onTap: () => Navigator.pop(c, id),
+            ),
+          const SizedBox(height: 8),
+        ],
+      ),
     ),
   );
+}
+
+/// Оборачивает пузырь: ErrorWidget.builder рисует компактный fallback, а не серый ящик на весь список.
+class MsSafeItem extends StatelessWidget {
+  const MsSafeItem({super.key, required this.child});
+  final Widget child;
+  @override
+  Widget build(BuildContext context) => child;
+}
+
+class MsErrorFallback extends StatelessWidget {
+  const MsErrorFallback({super.key});
+  @override
+  Widget build(BuildContext context) {
+    return const SizedBox(
+      height: 56,
+      width: double.infinity,
+      child: Center(
+        child: Text(
+          'Не удалось показать сообщение',
+          textAlign: TextAlign.center,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(fontSize: 13, color: Color(0xFF8E8E93)),
+        ),
+      ),
+    );
+  }
+}
+
+ErrorWidgetBuilder? _previousErrorWidget;
+
+/// Компактный ErrorWidget: в списке сообщений (и в релизе) вместо серого экрана на всю область.
+void installMessengerErrorWidget() {
+  if (_previousErrorWidget != null) return;
+  _previousErrorWidget = ErrorWidget.builder;
+  ErrorWidget.builder = (details) {
+    // Всегда ограниченная высота: дефолтный ErrorWidget в списке раздувается
+    // до ~100000 px и закрашивает всю ленту сообщений серым.
+    return const MsErrorFallback();
+  };
+}
+
+/// Для тестов: вернуть стандартный ErrorWidget.builder, иначе flutter_test ругается.
+void restoreMessengerErrorWidget() {
+  final prev = _previousErrorWidget;
+  if (prev == null) return;
+  ErrorWidget.builder = prev;
+  _previousErrorWidget = null;
 }

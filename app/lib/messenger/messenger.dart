@@ -15,7 +15,7 @@ import 'ui/common.dart';
 import 'ui/onboarding.dart';
 import 'ui/shell.dart';
 
-export 'ui/common.dart' show MsScope;
+export 'ui/common.dart' show MsScope, installMessengerErrorWidget;
 
 /// Корневой навигатор приложения (для перехода в чат из уведомления/баннера).
 final rootNavigatorKey = GlobalKey<NavigatorState>();

@@ -1,7 +1,9 @@
 import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+
 import 'config.dart';
 import 'messenger/backend.dart';
 import 'messenger/controller.dart';
@@ -16,6 +18,7 @@ import 'widgets/common.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  installMessengerErrorWidget();
   SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(statusBarColor: Colors.transparent));
   await loadThemeMode();
   await Supabase.initialize(url: AppConfig.supabaseUrl, publishableKey: AppConfig.supabaseKey);
@@ -55,7 +58,11 @@ class RememberApp extends StatelessWidget {
           navigatorKey: rootNavigatorKey,
           builder: (context, child) {
             Widget c = OfflineBanner(child: child ?? const SizedBox.shrink());
-            if (MsController.hasInstance) c = MsScope(controller: MsController.instance, child: MsBannerHost(child: c));
+            if (MsController.hasInstance)
+              c = MsScope(
+                controller: MsController.instance,
+                child: MsBannerHost(child: c),
+              );
             return c;
           },
           home: home ?? const AuthGate(),
