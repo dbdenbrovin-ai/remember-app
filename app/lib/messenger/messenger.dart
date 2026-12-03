@@ -3,6 +3,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../screens/home.dart' show HomeShell;
 import '../theme.dart' show buildTheme;
 import '../widgets/common.dart' show themeMode;
 import 'controller.dart';
@@ -50,6 +51,17 @@ Route<T> msRoute<T>(Widget page) => MaterialPageRoute<T>(builder: (_) => MsTheme
 
 /// Открыть мессенджер из Remember!.
 Future<void> openMessenger(BuildContext context) => Navigator.of(context).push(msRoute(const MessengerEntry()));
+
+/// Вернуться из мессенджера в Remember!: закрыть все экраны REMsg до главного экрана
+/// приложения, а если мессенджер открыт корнем (например, из уведомления) — заменить его главным.
+void leaveMessenger(BuildContext context) {
+  final nav = Navigator.of(context);
+  if (nav.canPop()) {
+    nav.popUntil((r) => r.isFirst);
+  } else {
+    nav.pushReplacement(MaterialPageRoute<void>(builder: (_) => const HomeShell()));
+  }
+}
 
 Future<void> openChatFromAnywhere(String chatId) async {
   final nav = rootNavigatorKey.currentState;
@@ -119,7 +131,7 @@ class _Notice extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.pal;
     return Scaffold(
-      appBar: AppBar(title: const Text('REMsg')),
+      appBar: AppBar(leading: const BackToRemember(), leadingWidth: BackToRemember.width, title: const Text('REMsg')),
       body: Center(
         child: Padding(
           padding: const EdgeInsets.all(28),

@@ -7,6 +7,7 @@ import '../../theme.dart' show hexColor;
 import '../backend.dart';
 import '../settings.dart';
 import '../theme.dart';
+import '../messenger.dart' show leaveMessenger;
 import 'common.dart';
 import 'media.dart';
 
@@ -102,7 +103,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> with TickerProvider
   Widget _choose(MsPalette p) {
     final r = _r;
     return ListView(key: const ValueKey('choose'), padding: const EdgeInsets.fromLTRB(20, 8, 20, 24), children: [
-      Align(alignment: Alignment.centerLeft, child: IconButton(onPressed: () => Navigator.maybePop(context), icon: Icon(Icons.close_rounded, color: p.muted))),
+      Align(alignment: Alignment.centerLeft, child: IconButton(tooltip: tr('Назад в Remember!', 'Back to Remember!'), onPressed: () => leaveMessenger(context), icon: Icon(Icons.close_rounded, color: p.muted))),
       SizedBox(height: 170, child: AnimatedBuilder(animation: _float, builder: (context, _) => CustomPaint(painter: _HeroPainter(_float.value, p.accent, p.dark), child: const SizedBox.expand()))),
       const SizedBox(height: 10),
       Text(tr('Давайте настроим всё для вас', "Let's set everything up for you"), textAlign: TextAlign.center, style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900, color: p.ink, height: 1.15)),

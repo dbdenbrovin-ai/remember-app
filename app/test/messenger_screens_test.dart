@@ -1,4 +1,5 @@
 // Скриншоты REMsg 2.0 (демо-сервер). Запуск: flutter test test/messenger_screens_test.dart --update-goldens
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:remember/main.dart';
@@ -91,6 +92,14 @@ void main() {
         s.accent = '#8C64D8';
         s.wallpaper = 'lavender';
       }));
+  testWidgets('m23 ios chats', (t) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    try {
+      await shot(t, 'm23_ios_chat_list', const MessengerEntry());
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
 }
 
 class _Thread extends StatelessWidget {

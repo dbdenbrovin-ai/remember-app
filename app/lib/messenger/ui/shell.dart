@@ -4,7 +4,7 @@ import 'dart:ui' as ui;
 import 'package:material_ui/material_ui.dart';
 
 import '../../widgets/common.dart' show StoreCtx;
-import '../messenger.dart' show msRoute;
+import '../messenger.dart' show msRoute, leaveMessenger;
 import '../models.dart';
 import 'chat_list.dart';
 import 'chat_screen.dart';
@@ -72,10 +72,17 @@ class _MessengerShellState extends State<MessengerShell> {
       ]),
     );
     if (ios) bar = ClipRect(child: BackdropFilter(filter: ui.ImageFilter.blur(sigmaX: 20, sigmaY: 20), child: bar));
-    return Scaffold(
-      extendBody: ios,
-      body: IndexedStack(index: _tab, children: const [ContactsTab(), CallsTab(), ChatListTab(), SettingsTab()]),
-      bottomNavigationBar: MediaQuery.withClampedTextScaling(maxScaleFactor: 1.15, child: bar),
+    // Системная «Назад» (Android) на корне мессенджера ведёт в Remember!, а не закрывает приложение.
+    return PopScope(
+      canPop: Navigator.of(context).canPop(),
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) leaveMessenger(context);
+      },
+      child: Scaffold(
+        extendBody: ios,
+        body: IndexedStack(index: _tab, children: const [ContactsTab(), CallsTab(), ChatListTab(), SettingsTab()]),
+        bottomNavigationBar: MediaQuery.withClampedTextScaling(maxScaleFactor: 1.15, child: bar),
+      ),
     );
   }
 }
@@ -94,10 +101,43 @@ class TabHeader extends StatelessWidget implements PreferredSizeWidget {
     final ios = Theme.of(context).platform == TargetPlatform.iOS;
     return AppBar(
       backgroundColor: p.panel,
-      leading: leading ?? (Navigator.of(context).canPop() ? IconButton(icon: Icon(ios ? Icons.arrow_back_ios_new_rounded : Icons.arrow_back_rounded, size: ios ? 21 : 24), tooltip: 'Remember!', onPressed: () => Navigator.of(context).maybePop()) : null),
+      leading: leading ?? const BackToRemember(),
+      leadingWidth: leading == null ? BackToRemember.width : null,
+      titleSpacing: leading == null ? 14 : null,
       centerTitle: ios,
       title: subtitle ?? Text(title, style: TextStyle(fontSize: ios ? 17.5 : 20, fontWeight: FontWeight.w800, color: p.ink)),
       actions: actions,
+    );
+  }
+}
+
+/// Всегда видимая кнопка «‹ Remember!» на корневых вкладках мессенджера.
+class BackToRemember extends StatelessWidget {
+  const BackToRemember({super.key});
+  static const width = 128.0;
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final ios = Theme.of(context).platform == TargetPlatform.iOS;
+    return Semantics(
+      button: true,
+      label: tr('Назад в Remember!', 'Back to Remember!'),
+      child: InkWell(
+        key: const ValueKey('remsg-back-to-remember'),
+        borderRadius: BorderRadius.circular(20),
+        onTap: () => leaveMessenger(context),
+        child: Padding(
+          padding: EdgeInsets.only(left: ios ? 6 : 10, right: 4),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(ios ? Icons.arrow_back_ios_new_rounded : Icons.arrow_back_rounded, size: ios ? 20 : 22, color: p.accent),
+            SizedBox(width: ios ? 2 : 6),
+            Flexible(
+              child: Text('Remember!', maxLines: 1, overflow: TextOverflow.fade, softWrap: false,
+                  style: TextStyle(fontSize: ios ? 17 : 15.5, fontWeight: ios ? FontWeight.w600 : FontWeight.w800, color: p.accent)),
+            ),
+          ]),
+        ),
+      ),
     );
   }
 }
