@@ -1,0 +1,6 @@
+-- Historical no-op placeholder for the abandoned Messenger port.
+-- This version of the beta does NOT migrate or reuse the separate Messenger app.
+-- The old migration was applied to the primary Supabase project during an earlier
+-- test run. Its database objects are currently left untouched pending an explicit
+-- cleanup plan; the REMsg client does not read or write any of them.
+-- New REMsg schema is defined in 20261129130000_remsg_core.sql.

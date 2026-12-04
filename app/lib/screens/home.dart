@@ -3,6 +3,8 @@ import '../models.dart';
 import '../theme.dart';
 import '../updater.dart';
 import '../widgets/common.dart';
+import '../messenger/controller.dart';
+import '../messenger/messenger.dart';
 import 'create_list.dart';
 import 'list_screen.dart';
 import 'notifications_tab.dart';
@@ -82,7 +84,7 @@ class HomeShellState extends State<HomeShell> {
       bottomNavigationBar: _BottomBar(
         index: tab,
         onTap: go,
-        badge: s.incoming.length,
+        badge: s.unreadActivityCount,
       ),
     );
   }
@@ -453,6 +455,32 @@ class SmartDrawer extends StatelessWidget {
                   icon: const Icon(Icons.search_rounded)),
             ]),
           ),
+          ListTile(
+            contentPadding: const EdgeInsets.symmetric(horizontal: 18),
+            leading: const Icon(Icons.forum_rounded, color: Color(0xFF3390EC), size: 27),
+            title: Text('Сообщения', style: TextStyle(fontWeight: FontWeight.w800, color: context.ink)),
+            subtitle: const Text('REMsg · чаты, группы и каналы'),
+            trailing: MsController.hasInstance
+                ? ListenableBuilder(
+                    listenable: MsController.instance,
+                    builder: (context, _) {
+                      final n = MsController.instance.totalUnread;
+                      return n > 0
+                          ? Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                              decoration: BoxDecoration(color: const Color(0xFF3390EC), borderRadius: BorderRadius.circular(10)),
+                              child: Text('$n', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 12)),
+                            )
+                          : const Icon(Icons.arrow_forward_ios_rounded, size: 15);
+                    })
+                : const Icon(Icons.arrow_forward_ios_rounded, size: 15),
+            onTap: () {
+              final nav = Navigator.of(context);
+              nav.pop();
+              nav.push(msRoute(const MessengerEntry()));
+            },
+          ),
+          Padding(padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 6), child: Divider(color: context.line)),
           for (final k in SmartList.values) smart(k),
           Padding(padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8), child: Divider(color: context.line)),
           for (final l in s.lists)

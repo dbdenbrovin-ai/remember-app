@@ -42,9 +42,12 @@ jobs:
           V=$(grep -E '^version:' app/pubspec.yaml | sed -E 's/version:[[:space:]]*([0-9.]+).*/\1/')
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then TAG="${GITHUB_REF_NAME}"; else TAG="${{ github.event.inputs.tag }}"; fi
           [ -z "$TAG" ] && TAG="v$V"
-          if [ "${TAG#v}" != "$V" ]; then
-            echo "::error::Тег $TAG не совпадает с версией $V в app/pubspec.yaml — поднимите version и повторите"; exit 1
+          TAG_VERSION="${TAG#v}"
+          TAG_BASE="${TAG_VERSION%%-*}"
+          if [ "$TAG_BASE" != "$V" ]; then
+            echo "::error::Тег $TAG не соответствует версии $V в app/pubspec.yaml"; exit 1
           fi
+          if [[ "$TAG_VERSION" == *-* ]]; then echo "prerelease=true" >> "$GITHUB_OUTPUT"; else echo "prerelease=false" >> "$GITHUB_OUTPUT"; fi
           echo "version=$V" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
       - name: Ключ подписи из секретов
@@ -97,5 +100,6 @@ jobs:
           name: Remember! ${{ steps.ver.outputs.tag }}
           body_path: out/notes.md
           files: out/Remember.apk
-          make_latest: 'true'
+          prerelease: ${{ steps.ver.outputs.prerelease }}
+          make_latest: ${{ steps.ver.outputs.prerelease == 'true' && 'false' || 'true' }}
           fail_on_unmatched_files: true

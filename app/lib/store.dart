@@ -36,6 +36,8 @@ class AppStore extends ChangeNotifier {
   List<Profile> friends = [];
   List<FriendRequest> incoming = [];
   List<FriendRequest> outgoing = [];
+  List<Map<String, dynamic>> activityNotifications = [];
+  int get unreadActivityCount => activityNotifications.where((n) => n['read_at'] == null).length;
   bool loaded = false;
 
   /// Есть ли связь с сервером (не просто Wi‑Fi/мобильная сеть, а реальный ответ Supabase).
@@ -136,6 +138,7 @@ class AppStore extends ChangeNotifier {
     friends = [];
     incoming = [];
     outgoing = [];
+    activityNotifications = [];
     loaded = false;
     net = NetState.online;
     _backoff.reset();
@@ -257,14 +260,83 @@ class AppStore extends ChangeNotifier {
     for (final t in ['tasks', 'task_steps', 'lists', 'list_members', 'friend_requests', 'friendships', 'profiles']) {
       ch.onPostgresChanges(event: PostgresChangeEvent.all, schema: 'public', table: t, callback: (_) => _schedule());
     }
+    ch.onPostgresChanges(
+      event: PostgresChangeEvent.insert,
+      schema: 'public',
+      table: 'notifications',
+      filter: PostgresChangeFilter(
+        type: PostgresChangeFilterType.eq,
+        column: 'recipient_id',
+        value: uid!,
+      ),
+      callback: (_) => _loadActivityNotifications(notifyNew: true),
+    );
     ch.subscribe((status, err) {
-      if (status == RealtimeSubscribeStatus.subscribed) _schedule();
+      if (status == RealtimeSubscribeStatus.subscribed) { _schedule(); _loadActivityNotifications(); }
       if (status == RealtimeSubscribeStatus.channelError || status == RealtimeSubscribeStatus.timedOut) {
         // связь пропала — проверим и при возвращении переподпишемся
         _checkOnline();
       }
     });
     _channel = ch;
+  }
+
+
+  Future<void> _loadActivityNotifications({bool notifyNew = false}) async {
+    final id = uid;
+    if (demo || id == null || !online) return;
+    try {
+      final rows = await sb.from('notifications')
+          .select('id,type,title,body,data,created_at,read_at')
+          .eq('recipient_id', id)
+          .order('created_at', ascending: false)
+          .limit(100);
+      final next = rows.map((e) => Map<String, dynamic>.from(e)).toList();
+      final oldIds = activityNotifications.map((e) => e['id'].toString()).toSet();
+      activityNotifications = next;
+      if (notifyNew) {
+        final fresh = next.where((e) => !oldIds.contains(e['id'].toString())).toList();
+        if (fresh.isNotEmpty) {
+          final item = fresh.first;
+          await Reminders.instance.showActivityNotification(
+            id: item['id'].toString(),
+            title: item['title']?.toString() ?? 'Новое уведомление',
+            body: item['body']?.toString() ?? '',
+            badge: unreadActivityCount,
+          );
+        }
+      }
+      notifyListeners();
+    } catch (e) {
+      debugPrint('load notifications: $e');
+    }
+  }
+
+  Future<void> markActivityNotificationRead(String id) async {
+    if (demo || uid == null || !online) return;
+    try {
+      await sb.from('notifications').update({'read_at': DateTime.now().toUtc().toIso8601String()})
+          .eq('id', id).eq('recipient_id', uid!);
+      activityNotifications = activityNotifications.map((n) {
+        if (n['id'].toString() != id) return n;
+        return {...n, 'read_at': DateTime.now().toUtc().toIso8601String()};
+      }).toList();
+      notifyListeners();
+    } catch (e) {
+      debugPrint('mark notification read: $e');
+    }
+  }
+
+  Future<void> markAllActivityNotificationsRead() async {
+    if (demo || uid == null || !online) return;
+    try {
+      await sb.from('notifications').update({'read_at': DateTime.now().toUtc().toIso8601String()})
+          .eq('recipient_id', uid!).isFilter('read_at', null);
+      activityNotifications = activityNotifications.map((n) => {...n, 'read_at': n['read_at'] ?? DateTime.now().toUtc().toIso8601String()}).toList();
+      notifyListeners();
+    } catch (e) {
+      debugPrint('mark all notifications read: $e');
+    }
   }
 
   void _schedule([Duration d = const Duration(milliseconds: 250)]) {
