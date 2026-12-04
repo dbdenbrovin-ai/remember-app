@@ -38,6 +38,13 @@ class MsSettings extends ChangeNotifier {
   bool sendByEnter = false;
   bool autoDownloadPhotos = true;
   bool largeEmoji = true;
+  // перевод
+  bool showTranslateButton = true;
+  bool translateAllChats = false;
+  List<String> translateChatOn = [];
+  List<String> translateChatOff = [];
+  List<String> doNotTranslate = ['ru'];
+  String translateEmail = ''; // опционально для квоты MyMemory; по умолчанию пусто
   bool loaded = false;
 
   bool get reduceMotion => !animations || batterySaver;
@@ -45,23 +52,45 @@ class MsSettings extends ChangeNotifier {
   String wallpaperFor(String? chatId) => (chatId != null ? chatWallpapers[chatId] : null) ?? wallpaper;
 
   ThemeMode resolveMode(ThemeMode app) => switch (theme) {
-        'system' => ThemeMode.system,
-        'light' => ThemeMode.light,
-        'dark' => ThemeMode.dark,
-        _ => app,
-      };
+    'system' => ThemeMode.system,
+    'light' => ThemeMode.light,
+    'dark' => ThemeMode.dark,
+    _ => app,
+  };
 
   Map<String, dynamic> toJson() => {
-        'theme': theme, 'accent': accent, 'textSize': textSize, 'bubbleRadius': bubbleRadius,
-        'wallpaper': wallpaper, 'chatWallpapers': chatWallpapers, 'wallpaperDim': wallpaperDim,
-        'wallpaperMotion': wallpaperMotion,
-        'notifyPrivate': notifyPrivate, 'notifyGroups': notifyGroups, 'notifyChannels': notifyChannels,
-        'notifyPreview': notifyPreview, 'notifySound': notifySound, 'notifyVibrate': notifyVibrate,
-        'inAppBanner': inAppBanner, 'inAppSound': inAppSound, 'badgeCounter': badgeCounter, 'sound': sound,
-        'animations': animations, 'autoplayMedia': autoplayMedia, 'batterySaver': batterySaver,
-        'language': language, 'sendByEnter': sendByEnter, 'autoDownloadPhotos': autoDownloadPhotos,
-        'largeEmoji': largeEmoji,
-      };
+    'theme': theme,
+    'accent': accent,
+    'textSize': textSize,
+    'bubbleRadius': bubbleRadius,
+    'wallpaper': wallpaper,
+    'chatWallpapers': chatWallpapers,
+    'wallpaperDim': wallpaperDim,
+    'wallpaperMotion': wallpaperMotion,
+    'notifyPrivate': notifyPrivate,
+    'notifyGroups': notifyGroups,
+    'notifyChannels': notifyChannels,
+    'notifyPreview': notifyPreview,
+    'notifySound': notifySound,
+    'notifyVibrate': notifyVibrate,
+    'inAppBanner': inAppBanner,
+    'inAppSound': inAppSound,
+    'badgeCounter': badgeCounter,
+    'sound': sound,
+    'animations': animations,
+    'autoplayMedia': autoplayMedia,
+    'batterySaver': batterySaver,
+    'language': language,
+    'sendByEnter': sendByEnter,
+    'autoDownloadPhotos': autoDownloadPhotos,
+    'largeEmoji': largeEmoji,
+    'showTranslateButton': showTranslateButton,
+    'translateAllChats': translateAllChats,
+    'translateChatOn': translateChatOn,
+    'translateChatOff': translateChatOff,
+    'doNotTranslate': doNotTranslate,
+    'translateEmail': translateEmail,
+  };
 
   void _apply(Map<String, dynamic> j) {
     T v<T>(String k, T d) => j[k] is T ? j[k] as T : d;
@@ -90,6 +119,18 @@ class MsSettings extends ChangeNotifier {
     sendByEnter = v('sendByEnter', sendByEnter);
     autoDownloadPhotos = v('autoDownloadPhotos', autoDownloadPhotos);
     largeEmoji = v('largeEmoji', largeEmoji);
+    showTranslateButton = v('showTranslateButton', showTranslateButton);
+    translateAllChats = v('translateAllChats', translateAllChats);
+    List<String> sl(String k, List<String> d) {
+      final x = j[k];
+      if (x is List) return [for (final e in x) e.toString()];
+      return d;
+    }
+
+    translateChatOn = sl('translateChatOn', translateChatOn);
+    translateChatOff = sl('translateChatOff', translateChatOff);
+    doNotTranslate = sl('doNotTranslate', [language]);
+    translateEmail = v('translateEmail', translateEmail);
   }
 
   Future<void> load() async {
@@ -120,6 +161,10 @@ class MsSettings extends ChangeNotifier {
   void resetForTest() {
     _apply(MsSettings._().toJson());
     chatWallpapers = {};
+    translateChatOn = [];
+    translateChatOff = [];
+    doNotTranslate = [language];
+    translateEmail = '';
     loaded = true;
   }
 }

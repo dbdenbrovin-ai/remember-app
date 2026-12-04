@@ -10,6 +10,7 @@ import '../messenger.dart' show msRoute;
 import '../models.dart';
 import '../settings.dart';
 import '../theme.dart';
+import '../translate.dart';
 import 'common.dart';
 import 'media.dart';
 import 'profile.dart';
@@ -125,56 +126,66 @@ class _ChatScreenState extends State<ChatScreen> {
     final isThread = _root != null;
     final canWrite = isThread ? c.commentsEnabled : c.canPost;
     final items = _buildItems(msgs, c);
+    final trOn = MsTranslate.instance.isChatOn(c.id) && _root == null;
+    if (trOn && loaded) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) MsTranslate.instance.ensureMany(msgs);
+      });
+    }
 
-    return Scaffold(
-      backgroundColor: p.bg,
-      appBar: _header(c, ms, p),
-      body: ChatWallpaper(
-        spec: s.wallpaperFor(widget.chatId),
-        dim: s.wallpaperDim,
-        child: Column(
-          children: [
-            Expanded(
-              child: Stack(
-                children: [
-                  if (!loaded)
-                    Center(child: CircularProgressIndicator(color: p.accent))
-                  else if (msgs.isEmpty && !isThread)
-                    _EmptyChat(chat: c)
-                  else
-                    ListView.builder(
-                      controller: _scroll,
-                      reverse: true,
-                      padding: const EdgeInsets.fromLTRB(0, 8, 0, 8),
-                      itemCount: items.length + (isThread ? 1 : 0),
-                      itemBuilder: (context, i) {
-                        if (isThread && i == items.length) return _ThreadRootCard(root: widget.threadRoot!, chat: c);
-                        return items[items.length - 1 - i];
-                      },
-                    ),
-                  if (_showDown)
-                    Positioned(
-                      right: 12,
-                      bottom: 12,
-                      child: GestureDetector(
-                        onTap: () => _scroll.animateTo(0, duration: const Duration(milliseconds: 300), curve: Curves.easeOut),
-                        child: Container(
-                          width: 46,
-                          height: 46,
-                          decoration: BoxDecoration(
-                            color: p.panel,
-                            shape: BoxShape.circle,
-                            boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: .15), blurRadius: 8)],
+    return ListenableBuilder(
+      listenable: Listenable.merge([MsTranslate.instance, MsSettings.instance]),
+      builder: (context, _) => Scaffold(
+        backgroundColor: p.bg,
+        appBar: _header(c, ms, p),
+        body: ChatWallpaper(
+          spec: s.wallpaperFor(widget.chatId),
+          dim: s.wallpaperDim,
+          child: Column(
+            children: [
+              if (trOn) _TranslateBar(chatId: c.id),
+              Expanded(
+                child: Stack(
+                  children: [
+                    if (!loaded)
+                      Center(child: CircularProgressIndicator(color: p.accent))
+                    else if (msgs.isEmpty && !isThread)
+                      _EmptyChat(chat: c)
+                    else
+                      ListView.builder(
+                        controller: _scroll,
+                        reverse: true,
+                        padding: const EdgeInsets.fromLTRB(0, 8, 0, 8),
+                        itemCount: items.length + (isThread ? 1 : 0),
+                        itemBuilder: (context, i) {
+                          if (isThread && i == items.length) return _ThreadRootCard(root: widget.threadRoot!, chat: c);
+                          return items[items.length - 1 - i];
+                        },
+                      ),
+                    if (_showDown)
+                      Positioned(
+                        right: 12,
+                        bottom: 12,
+                        child: GestureDetector(
+                          onTap: () => _scroll.animateTo(0, duration: const Duration(milliseconds: 300), curve: Curves.easeOut),
+                          child: Container(
+                            width: 46,
+                            height: 46,
+                            decoration: BoxDecoration(
+                              color: p.panel,
+                              shape: BoxShape.circle,
+                              boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: .15), blurRadius: 8)],
+                            ),
+                            child: Icon(Icons.keyboard_arrow_down_rounded, color: p.muted, size: 30),
                           ),
-                          child: Icon(Icons.keyboard_arrow_down_rounded, color: p.muted, size: 30),
                         ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               ),
-            ),
-            if (canWrite) _composer(c, p) else _ChannelBar(chat: c),
-          ],
+              if (canWrite) _composer(c, p) else _ChannelBar(chat: c),
+            ],
+          ),
         ),
       ),
     );
@@ -258,6 +269,8 @@ class _ChatScreenState extends State<ChatScreen> {
                   _openInfo(c);
                 case 'pin':
                   await ms.setPinned(c, !c.pinned);
+                case 'tr':
+                  await MsTranslate.instance.setChatOn(c.id, !MsTranslate.instance.isChatOn(c.id));
               }
             },
             itemBuilder: (_) => [
@@ -273,6 +286,13 @@ class _ChatScreenState extends State<ChatScreen> {
                 ),
               ),
               PopupMenuItem(value: 'pin', child: _MenuRow(Icons.push_pin_outlined, c.pinned ? tr('Открепить', 'Unpin') : tr('Закрепить', 'Pin'))),
+              PopupMenuItem(
+                value: 'tr',
+                child: _MenuRow(
+                  Icons.translate_rounded,
+                  MsTranslate.instance.isChatOn(c.id) ? tr('Отменить перевод чата', 'Stop translating') : tr('Переводить чат', 'Translate chat'),
+                ),
+              ),
               PopupMenuItem(value: 'wall', child: _MenuRow(Icons.wallpaper_rounded, tr('Обои чата', 'Chat wallpaper'))),
             ],
           ),
@@ -704,45 +724,49 @@ class _MessageBubbleState extends State<MessageBubble> {
           if (hasImage) _BubbleImage(m, maxW: maxW),
           Padding(
             padding: big ? EdgeInsets.zero : EdgeInsets.fromLTRB(10, showName || reply != null ? 6 : (hasImage ? 6 : 6), 9, 6),
-            child: Stack(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
               children: [
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
+                if (showName)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 2),
+                    child: NameLine(
+                      name: post ? c.title : (sender?.name ?? '…'),
+                      verified: !post && (sender?.verified ?? false),
+                      style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800, color: post ? p.accent : peerColor(m.senderId)),
+                    ),
+                  ),
+                if (reply != null) _ReplyQuote(reply, out: out),
+                Stack(
                   children: [
-                    if (showName)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 2),
-                        child: NameLine(
-                          name: post ? c.title : (sender?.name ?? '…'),
-                          verified: !post && (sender?.verified ?? false),
-                          style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800, color: post ? p.accent : peerColor(m.senderId)),
-                        ),
-                      ),
-                    if (reply != null) _ReplyQuote(reply, out: out),
-                    if (!(hasImage && m.body.isEmpty)) content,
-                    if (hasImage && m.body.isEmpty) const SizedBox(height: 14),
-                    if (m.reactionList.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 6, bottom: 2),
-                        child: _Reactions(m, out: out),
-                      ),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [if (!(hasImage && m.body.isEmpty)) content, if (hasImage && m.body.isEmpty) const SizedBox(height: 14)],
+                    ),
+                    Positioned(
+                      right: 0,
+                      bottom: 0,
+                      child: big
+                          ? Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              decoration: BoxDecoration(color: Colors.black.withValues(alpha: .25), borderRadius: BorderRadius.circular(10)),
+                              child: DefaultTextStyle.merge(
+                                style: const TextStyle(color: Colors.white),
+                                child: timeRow,
+                              ),
+                            )
+                          : timeRow,
+                    ),
                   ],
                 ),
-                Positioned(
-                  right: 0,
-                  bottom: 0,
-                  child: big
-                      ? Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                          decoration: BoxDecoration(color: Colors.black.withValues(alpha: .25), borderRadius: BorderRadius.circular(10)),
-                          child: DefaultTextStyle.merge(
-                            style: const TextStyle(color: Colors.white),
-                            child: timeRow,
-                          ),
-                        )
-                      : timeRow,
-                ),
+                _TranslationFoot(message: m, ink: ink, meta: meta, size: s.textSize),
+                if (m.reactionList.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6, bottom: 2),
+                    child: _Reactions(m, out: out),
+                  ),
               ],
             ),
           ),
@@ -868,6 +892,12 @@ class _MessageBubbleState extends State<MessageBubble> {
                       ListTile(leading: const Icon(Icons.reply_rounded), title: Text(tr('Ответить', 'Reply')), onTap: () => Navigator.pop(s, 'reply')),
                     if (!m.isDeleted && m.body.isNotEmpty)
                       ListTile(leading: const Icon(Icons.copy_rounded), title: Text(tr('Копировать', 'Copy')), onTap: () => Navigator.pop(s, 'copy')),
+                    if (!m.isDeleted && MsSettings.instance.showTranslateButton && shouldOfferTranslate(m.body))
+                      ListTile(
+                        leading: const Icon(Icons.translate_rounded),
+                        title: Text(tr('Перевести', 'Translate')),
+                        onTap: () => Navigator.pop(s, 'translate'),
+                      ),
                     if (mine && !m.isDeleted && m.kind == 'text' && m.state != SendState.pending)
                       ListTile(leading: const Icon(Icons.edit_outlined), title: Text(tr('Изменить', 'Edit')), onTap: () => Navigator.pop(s, 'edit')),
                     if (m.state == SendState.failed)
@@ -899,6 +929,8 @@ class _MessageBubbleState extends State<MessageBubble> {
       } else if (choice == 'copy') {
         await Clipboard.setData(ClipboardData(text: m.body));
         if (context.mounted) context.msToast(tr('Скопировано', 'Copied'), icon: Icons.copy_rounded);
+      } else if (choice == 'translate') {
+        await MsTranslate.instance.translateMessage(m);
       } else if (choice == 'edit') {
         widget.onEdit();
       } else if (choice == 'retry') {
@@ -1106,6 +1138,133 @@ class _BubbleImage extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _TranslateBar extends StatelessWidget {
+  const _TranslateBar({required this.chatId});
+  final String chatId;
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final lang = MsSettings.instance.language == 'en' ? 'English' : 'русский';
+    return Material(
+      color: p.panel,
+      child: Container(
+        height: 42,
+        decoration: BoxDecoration(
+          border: Border(bottom: BorderSide(color: p.separator, width: .6)),
+        ),
+        padding: const EdgeInsets.only(left: 16, right: 4),
+        child: Row(
+          children: [
+            Icon(Icons.translate_rounded, size: 18, color: p.accent),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                tr('Перевод на $lang', 'Translating to $lang'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, color: p.ink),
+              ),
+            ),
+            IconButton(
+              tooltip: tr('Закрыть', 'Close'),
+              icon: Icon(Icons.close_rounded, color: p.muted, size: 20),
+              onPressed: () => MsTranslate.instance.setChatOn(chatId, false),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _TranslationFoot extends StatelessWidget {
+  const _TranslationFoot({required this.message, required this.ink, required this.meta, required this.size});
+  final MsMessage message;
+  final Color ink, meta;
+  final double size;
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: MsTranslate.instance,
+      builder: (context, _) {
+        final e = MsTranslate.instance.entry(message.id);
+        if (e.status == TrStatus.idle) return const SizedBox.shrink();
+        if (e.status == TrStatus.loading) {
+          return Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+              tr('Перевод…', 'Translating…'),
+              style: TextStyle(fontSize: size - 2, color: meta, fontStyle: FontStyle.italic),
+            ),
+          );
+        }
+        if (e.status == TrStatus.error) {
+          return Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  e.error ?? tr('Не удалось перевести', 'Translation failed'),
+                  style: TextStyle(fontSize: size - 2, color: meta),
+                ),
+                GestureDetector(
+                  onTap: () => MsTranslate.instance.translateMessage(message),
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text(
+                      tr('Повторить', 'Retry'),
+                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: context.pal.accent),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+        }
+        if (e.result == null || e.showOriginal) {
+          if (e.result != null && e.showOriginal) {
+            return GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => MsTranslate.instance.toggleOriginal(message.id),
+              child: Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  tr('Показать перевод', 'Show translation'),
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: context.pal.accent),
+                ),
+              ),
+            );
+          }
+          return const SizedBox.shrink();
+        }
+        return Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(height: 1, color: meta.withValues(alpha: .35), margin: const EdgeInsets.only(bottom: 6)),
+              Text(
+                e.result!.text,
+                style: TextStyle(fontSize: size, color: ink, height: 1.3),
+              ),
+              const SizedBox(height: 4),
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => MsTranslate.instance.toggleOriginal(message.id),
+                child: Text(
+                  tr('Показать оригинал', 'Show original'),
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: context.pal.accent),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }
