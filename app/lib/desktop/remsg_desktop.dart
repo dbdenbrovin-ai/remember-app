@@ -45,8 +45,11 @@ class _DesktopGateState extends State<DesktopGate> {
     sub = Supabase.instance.client.auth.onAuthStateChange.listen((_) {
       if (!mounted) return;
       setState(() {});
-      if (Supabase.instance.client.auth.currentSession != null) start();
-      else widget.controller.stop();
+      if (Supabase.instance.client.auth.currentSession != null) {
+        start();
+      } else {
+        widget.controller.stop();
+      }
     });
     if (Supabase.instance.client.auth.currentSession != null) WidgetsBinding.instance.addPostFrameCallback((_) => start());
   }
@@ -173,7 +176,7 @@ class _DesktopMessengerState extends State<DesktopMessenger> {
         const SizedBox(width: 8), InkWell(onTap: profile, child: UserAvatar(user: widget.controller.me, size: 34)),
       ])),
       Expanded(child: chats.isEmpty ? const Center(child: Text('Чатов пока нет', style: TextStyle(color: Color(0xFF8296A9)))) : ListView.separated(
-        itemCount: chats.length, separatorBuilder: (_, __) => const Divider(height: 1, indent: 76),
+        itemCount: chats.length, separatorBuilder: (_, _) => const Divider(height: 1, indent: 76),
         itemBuilder: (context, i) {
           final c = chats[i], peer = widget.controller.peerOf(c), active = c.id == selected;
           return InkWell(onTap: () => select(c), child: Container(color: active ? const Color(0xFF243647) : Colors.transparent, padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9), child: Row(children: [
@@ -214,7 +217,7 @@ class _DesktopMessengerState extends State<DesktopMessenger> {
 }
 
 class RailItem extends StatelessWidget {
-  const RailItem({required this.label, required this.icon, required this.onTap, this.active = false});
+  const RailItem({super.key, required this.label, required this.icon, required this.onTap, this.active = false});
   final String label; final IconData icon; final VoidCallback onTap; final bool active;
   @override Widget build(BuildContext context) => Tooltip(message: label, child: InkWell(onTap: onTap, child: Container(width: 58, height: 60, margin: const EdgeInsets.symmetric(vertical: 2), decoration: BoxDecoration(color: active ? const Color(0xFF243647) : Colors.transparent, borderRadius: BorderRadius.circular(12)), child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
     Icon(icon, color: active ? const Color(0xFF62B0F6) : const Color(0xFF8296A9), size: 22), const SizedBox(height: 4), Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 9, color: active ? const Color(0xFF62B0F6) : const Color(0xFF8296A9))),
@@ -282,7 +285,7 @@ class EmptyPane extends StatelessWidget {
 }
 
 class SideMenu extends StatelessWidget {
-  const SideMenu({required this.controller, required this.close, required this.profile, required this.newChat});
+  const SideMenu({super.key, required this.controller, required this.close, required this.profile, required this.newChat});
   final MsController controller; final VoidCallback close, profile, newChat;
   @override Widget build(BuildContext context) => Container(width: 280, color: const Color(0xFF17212B), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
     Container(height: 150, padding: const EdgeInsets.all(20), decoration: const BoxDecoration(gradient: LinearGradient(colors: [Color(0xFF225B91), Color(0xFF9B5B62)])), child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.end, children: [
@@ -310,13 +313,13 @@ class SideMenu extends StatelessWidget {
   }
 }
 class MenuRow extends StatelessWidget {
-  const MenuRow({required this.icon, required this.title, required this.onTap});
+  const MenuRow({super.key, required this.icon, required this.title, required this.onTap});
   final IconData icon; final String title; final VoidCallback onTap;
   @override Widget build(BuildContext context) => ListTile(dense: true, leading: Icon(icon, color: const Color(0xFF8FA3B8)), title: Text(title, style: const TextStyle(fontSize: 13)), onTap: onTap);
 }
 
 class ProfileDialog extends StatelessWidget {
-  const ProfileDialog({required this.user, required this.signOut});
+  const ProfileDialog({super.key, required this.user, required this.signOut});
   final MsUser user; final Future<void> Function() signOut;
   @override Widget build(BuildContext context) => AlertDialog(contentPadding: EdgeInsets.zero, content: SizedBox(width: 390, child: Column(mainAxisSize: MainAxisSize.min, children: [
     Container(width: double.infinity, padding: const EdgeInsets.all(24), decoration: const BoxDecoration(gradient: LinearGradient(colors: [Color(0xFF225B91), Color(0xFF9B5B62)]), borderRadius: BorderRadius.vertical(top: Radius.circular(28))), child: Column(children: [
@@ -328,7 +331,7 @@ class ProfileDialog extends StatelessWidget {
 }
 
 class UserAvatar extends StatelessWidget {
-  const UserAvatar({required this.user, required this.size});
+  const UserAvatar({super.key, required this.user, required this.size});
   final MsUser? user; final double size;
   @override Widget build(BuildContext context) {
     final u = user;
@@ -336,7 +339,7 @@ class UserAvatar extends StatelessWidget {
   }
 }
 class ChatAvatar extends StatelessWidget {
-  const ChatAvatar({required this.chat, required this.peer, required this.size});
+  const ChatAvatar({super.key, required this.chat, required this.peer, required this.size});
   final MsChat chat; final MsUser? peer; final double size;
   @override Widget build(BuildContext context) {
     final image = chat.kind == ChatKind.direct ? peer?.avatarUrl : chat.avatarUrl;
