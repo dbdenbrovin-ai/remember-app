@@ -1,11 +1,11 @@
 import 'dart:async';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-import 'config.dart';
-import 'messenger/backend.dart';
-import 'messenger/controller.dart';
-import 'messenger/models.dart';
-import 'messenger/settings.dart';
+import '../config.dart';
+import '../messenger/backend.dart';
+import '../messenger/controller.dart';
+import '../messenger/models.dart';
+import '../messenger/settings.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -101,7 +101,7 @@ class _DesktopLoginState extends State<DesktopLogin> {
         if (error != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(error!, style: const TextStyle(color: Color(0xFFFF7777)))),
         const SizedBox(height: 22), SizedBox(width: double.infinity, height: 48, child: FilledButton(onPressed: busy ? null : login, child: busy ? const CircularProgressIndicator() : const Text('Войти'))),
         const SizedBox(height: 14), const Text('Используйте тот же аккаунт, что и в мобильном REMsg.', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: Color(0xFF71869B))),
-      ])))),
+      ]))))),
     ]),
   );
 }
@@ -266,7 +266,19 @@ class ConversationPane extends StatelessWidget {
 
 class EmptyPane extends StatelessWidget {
   const EmptyPane({super.key});
-  @override Widget build(BuildContext context) => const ColoredBox(color: Color(0xFF0E1621), child: Center(child: DecoratedBox(decoration: BoxDecoration(color: Color(0xFF17212B), borderRadius: BorderRadius.all(Radius.circular(18))), child: Padding(padding: EdgeInsets.symmetric(horizontal: 18, vertical: 10), child: Text('Выберите чат, чтобы начать общение', style: TextStyle(color: Color(0xFFB4C4D3), fontSize: 13)))))));
+  @override
+  Widget build(BuildContext context) => const ColoredBox(
+    color: Color(0xFF0E1621),
+    child: Center(
+      child: DecoratedBox(
+        decoration: BoxDecoration(color: Color(0xFF17212B), borderRadius: BorderRadius.all(Radius.circular(18))),
+        child: Padding(
+          padding: EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+          child: Text('Выберите чат, чтобы начать общение', style: TextStyle(color: Color(0xFFB4C4D3), fontSize: 13)),
+        ),
+      ),
+    ),
+  );
 }
 
 class SideMenu extends StatelessWidget {
