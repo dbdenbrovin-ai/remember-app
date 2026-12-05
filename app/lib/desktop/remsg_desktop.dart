@@ -194,7 +194,7 @@ class _DesktopMessengerState extends State<DesktopMessenger> {
   ]));
   Future<void> profile() async {
     final u = widget.controller.me; if (u == null) return;
-    await showDialog<void>(context: context, builder: (_) => ProfileDialog(user: u, signOut: () => Supabase.instance.client.auth.signOut()));
+    await showDialog<void>(context: context, builder: (_) => ProfileDialog(user: u, signOut: () async { await Supabase.instance.client.auth.signOut(); }));
   }
   Future<void> newChat() async {
     final q = TextEditingController(); List<MsUser> results = []; bool loading = false;
@@ -333,5 +333,5 @@ class ChatAvatar extends StatelessWidget {
     return CircleAvatar(radius: size / 2, backgroundColor: hexColor(color ?? '#3390EC'), backgroundImage: image == null ? null : NetworkImage(image), child: image == null ? Text((title?.isNotEmpty == true ? title![0] : 'R').toUpperCase(), style: TextStyle(fontWeight: FontWeight.w800, fontSize: size * .32)) : null);
   }
 }
-Color hexColor(String v) { try { return Color(int.parse(v.replaceFirst('#', '0xFF'))); } catch (_) { return const Color(0xFF3390EC); } }
+Color hexColor(String v) { try { return Color(int.parse(v.replaceFirst('#', ''), radix: 16) | 0xFF000000); } catch (_) { return const Color(0xFF3390EC); } }
 String time(DateTime d) { final n = DateTime.now(); if (d.year == n.year && d.month == n.month && d.day == n.day) return '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}'; return '${d.day.toString().padLeft(2, '0')}.${d.month.toString().padLeft(2, '0')}'; }
