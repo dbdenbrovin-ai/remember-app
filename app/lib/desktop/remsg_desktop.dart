@@ -165,7 +165,7 @@ class _DesktopMessengerState extends State<DesktopMessenger> {
       const SizedBox(height: 12),
       for (final item in [('Все чаты', Icons.forum_rounded), ('Личные', Icons.person_rounded), ('Группы', Icons.groups_rounded), ('Каналы', Icons.campaign_rounded)])
         RailItem(label: item.$1, icon: item.$2, active: filter == item.$1, onTap: () => setState(() => filter = item.$1)),
-      const Spacer(), RailItem(label: 'Новый чат', icon: Icons.edit_square, onTap: newChat), const SizedBox(height: 12),
+      const Spacer(), RailItem(label: 'Новый чат', icon: Icons.edit_rounded, onTap: newChat), const SizedBox(height: 12),
     ])),
     SizedBox(width: 390, child: Container(color: const Color(0xFF17212B), child: Column(children: [
       Padding(padding: const EdgeInsets.fromLTRB(12, 12, 12, 9), child: Row(children: [
@@ -266,7 +266,7 @@ class ConversationPane extends StatelessWidget {
 
 class EmptyPane extends StatelessWidget {
   const EmptyPane({super.key});
-  @override Widget build(BuildContext context) => const Expanded(child: ColoredBox(color: Color(0xFF0E1621), child: Center(child: DecoratedBox(decoration: BoxDecoration(color: Color(0xFF17212B), borderRadius: BorderRadius.all(Radius.circular(18))), child: Padding(padding: EdgeInsets.symmetric(horizontal: 18, vertical: 10), child: Text('Выберите чат, чтобы начать общение', style: TextStyle(color: Color(0xFFB4C4D3), fontSize: 13)))))));
+  @override Widget build(BuildContext context) => const ColoredBox(color: Color(0xFF0E1621), child: Center(child: DecoratedBox(decoration: BoxDecoration(color: Color(0xFF17212B), borderRadius: BorderRadius.all(Radius.circular(18))), child: Padding(padding: EdgeInsets.symmetric(horizontal: 18, vertical: 10), child: Text('Выберите чат, чтобы начать общение', style: TextStyle(color: Color(0xFFB4C4D3), fontSize: 13)))))));
 }
 
 class SideMenu extends StatelessWidget {
