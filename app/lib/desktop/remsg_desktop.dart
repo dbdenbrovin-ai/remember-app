@@ -1,0 +1,352 @@
+import 'dart:async';
+import 'package:material_ui/material_ui.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import '../config.dart';
+import '../messenger/backend.dart';
+import '../messenger/controller.dart';
+import '../messenger/models.dart';
+import '../messenger/settings.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await Supabase.initialize(url: AppConfig.supabaseUrl, publishableKey: AppConfig.supabaseKey);
+  await MsSettings.instance.load();
+  final c = MsController(SupabaseBackend(Supabase.instance.client));
+  MsController.install(c);
+  runApp(REMsgDesktop(controller: c));
+}
+
+class REMsgDesktop extends StatelessWidget {
+  const REMsgDesktop({super.key, required this.controller});
+  final MsController controller;
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    title: 'REMsg', debugShowCheckedModeBanner: false,
+    theme: ThemeData(
+      brightness: Brightness.dark, useMaterial3: true, fontFamily: 'Segoe UI',
+      scaffoldBackgroundColor: const Color(0xFF0E1621),
+      colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF3390EC), brightness: Brightness.dark, surface: const Color(0xFF17212B)),
+      dividerColor: const Color(0xFF243342),
+    ),
+    home: DesktopGate(controller: controller),
+  );
+}
+
+class DesktopGate extends StatefulWidget {
+  const DesktopGate({super.key, required this.controller});
+  final MsController controller;
+  @override State<DesktopGate> createState() => _DesktopGateState();
+}
+class _DesktopGateState extends State<DesktopGate> {
+  StreamSubscription<AuthState>? sub;
+  bool starting = false;
+  @override void initState() {
+    super.initState();
+    sub = Supabase.instance.client.auth.onAuthStateChange.listen((_) {
+      if (!mounted) return;
+      setState(() {});
+      if (Supabase.instance.client.auth.currentSession != null) {
+        start();
+      } else {
+        widget.controller.stop();
+      }
+    });
+    if (Supabase.instance.client.auth.currentSession != null) WidgetsBinding.instance.addPostFrameCallback((_) => start());
+  }
+  Future<void> start() async {
+    if (starting) return;
+    starting = true;
+    try { await widget.controller.start(); } finally { starting = false; if (mounted) setState(() {}); }
+  }
+  @override void dispose() { sub?.cancel(); widget.controller.stop(); super.dispose(); }
+  @override Widget build(BuildContext context) {
+    if (Supabase.instance.client.auth.currentSession == null) return const DesktopLogin();
+    return ListenableBuilder(listenable: widget.controller, builder: (context, _) {
+      final c = widget.controller;
+      switch (c.status) {
+        case MsStatus.ready: return DesktopMessenger(controller: c);
+        case MsStatus.needsOnboarding: return DesktopOnboarding(controller: c);
+        case MsStatus.needsMigration: return const StatusPage(title: 'Требуется обновление сервера', text: 'Схема REMsg 2.0 ещё не доступна в Supabase.', icon: Icons.storage_rounded);
+        case MsStatus.error: return StatusPage(title: 'Не удалось подключиться', text: c.error ?? 'Проверьте интернет.', icon: Icons.cloud_off_rounded, action: FilledButton(onPressed: start, child: const Text('Повторить')));
+        default: return const StatusPage(title: 'REMsg', text: 'Подключаемся к серверу…', icon: Icons.forum_rounded, busy: true);
+      }
+    });
+  }
+}
+
+class DesktopLogin extends StatefulWidget {
+  const DesktopLogin({super.key});
+  @override State<DesktopLogin> createState() => _DesktopLoginState();
+}
+class _DesktopLoginState extends State<DesktopLogin> {
+  final email = TextEditingController(), password = TextEditingController();
+  bool busy = false, hide = true;
+  String? error;
+  Future<void> login() async {
+    if (busy) return;
+    setState(() { busy = true; error = null; });
+    try {
+      await Supabase.instance.client.auth.signInWithPassword(email: email.text.trim(), password: password.text);
+    } on AuthException catch (e) { setState(() => error = e.message); }
+    catch (_) { setState(() => error = 'Не удалось связаться с сервером.'); }
+    finally { if (mounted) setState(() => busy = false); }
+  }
+  @override void dispose() { email.dispose(); password.dispose(); super.dispose(); }
+  @override Widget build(BuildContext context) => Scaffold(
+    body: Stack(children: [
+      const Positioned.fill(child: DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFF152A3E), Color(0xFF0E1621), Color(0xFF1C2637)])))),
+      Center(child: SizedBox(width: 420, child: Card(color: const Color(0xFF17212B), child: Padding(padding: const EdgeInsets.all(34), child: Column(mainAxisSize: MainAxisSize.min, children: [
+        Container(width: 68, height: 68, decoration: BoxDecoration(color: const Color(0xFF3390EC), borderRadius: BorderRadius.circular(20)), child: const Icon(Icons.forum_rounded, size: 36, color: Colors.white)),
+        const SizedBox(height: 18), const Text('REMsg', style: TextStyle(fontSize: 30, fontWeight: FontWeight.w800)),
+        const SizedBox(height: 7), const Text('Войдите в свой аккаунт', style: TextStyle(color: Color(0xFF8FA3B8))),
+        const SizedBox(height: 26), TextField(controller: email, keyboardType: TextInputType.emailAddress, decoration: const InputDecoration(prefixIcon: Icon(Icons.alternate_email), hintText: 'Email')),
+        const SizedBox(height: 12), TextField(controller: password, obscureText: hide, onSubmitted: (_) => login(), decoration: InputDecoration(prefixIcon: const Icon(Icons.lock_outline), hintText: 'Пароль', suffixIcon: IconButton(onPressed: () => setState(() => hide = !hide), icon: Icon(hide ? Icons.visibility_outlined : Icons.visibility_off_outlined)))),
+        if (error != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(error!, style: const TextStyle(color: Color(0xFFFF7777)))),
+        const SizedBox(height: 22), SizedBox(width: double.infinity, height: 48, child: FilledButton(onPressed: busy ? null : login, child: busy ? const CircularProgressIndicator() : const Text('Войти'))),
+        const SizedBox(height: 14), const Text('Используйте тот же аккаунт, что и в мобильном REMsg.', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: Color(0xFF71869B))),
+      ]))))),
+    ]),
+  );
+}
+
+class DesktopOnboarding extends StatelessWidget {
+  const DesktopOnboarding({super.key, required this.controller});
+  final MsController controller;
+  @override Widget build(BuildContext context) => StatusPage(
+    title: 'Добро пожаловать в REMsg',
+    text: controller.remember == null ? 'Профиль этого аккаунта не найден. Сначала войдите в мобильное приложение Remember! и создайте профиль.' : 'Использовать имя и аватар существующего профиля?',
+    icon: Icons.waving_hand_rounded,
+    action: controller.remember == null ? null : FilledButton(onPressed: () => controller.completeOnboarding(fromRemember: true), child: const Text('Продолжить с моим профилем')),
+  );
+}
+
+class StatusPage extends StatelessWidget {
+  const StatusPage({super.key, required this.title, required this.text, required this.icon, this.action, this.busy = false});
+  final String title, text; final IconData icon; final Widget? action; final bool busy;
+  @override Widget build(BuildContext context) => Scaffold(body: Center(child: SizedBox(width: 540, child: Padding(padding: const EdgeInsets.all(30), child: Column(mainAxisSize: MainAxisSize.min, children: [
+    Icon(icon, size: 58, color: const Color(0xFF3390EC)), const SizedBox(height: 20),
+    Text(title, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800), textAlign: TextAlign.center),
+    const SizedBox(height: 10), Text(text, style: const TextStyle(color: Color(0xFF8FA3B8), height: 1.5), textAlign: TextAlign.center),
+    if (busy) ...[const SizedBox(height: 22), const CircularProgressIndicator()],
+    if (action != null) ...[const SizedBox(height: 22), action!],
+  ])))));
+}
+
+class DesktopMessenger extends StatefulWidget {
+  const DesktopMessenger({super.key, required this.controller});
+  final MsController controller;
+  @override State<DesktopMessenger> createState() => _DesktopMessengerState();
+}
+class _DesktopMessengerState extends State<DesktopMessenger> {
+  String? selected;
+  String filter = 'Все чаты', query = '';
+  final search = TextEditingController(), composer = TextEditingController(), scroll = ScrollController();
+  bool menu = false, sending = false;
+  List<MsChat> get chats => widget.controller.sortedChats.where((c) {
+    final t = widget.controller.titleOf(c).toLowerCase();
+    final matches = query.isEmpty || t.contains(query.toLowerCase()) || c.lastPreview.toLowerCase().contains(query.toLowerCase());
+    final kind = filter == 'Группы' ? c.kind == ChatKind.group : filter == 'Каналы' ? c.kind == ChatKind.channel : filter == 'Личные' ? c.kind == ChatKind.direct : filter == 'Избранное' ? c.isSaved : true;
+    return matches && kind;
+  }).toList();
+  Future<void> select(MsChat c) async {
+    setState(() { selected = c.id; menu = false; });
+    await widget.controller.openChat(c.id);
+    if (mounted) setState(() {});
+    WidgetsBinding.instance.addPostFrameCallback((_) => bottom());
+  }
+  void bottom() { if (scroll.hasClients) scroll.jumpTo(scroll.position.maxScrollExtent); }
+  Future<void> send() async {
+    final id = selected, text = composer.text.trim();
+    if (id == null || text.isEmpty || sending) return;
+    composer.clear(); setState(() => sending = true);
+    try { await widget.controller.send(id, text); } finally { if (mounted) setState(() => sending = false); bottom(); }
+  }
+  @override void dispose() { search.dispose(); composer.dispose(); scroll.dispose(); if (selected != null) widget.controller.closeChat(selected!); super.dispose(); }
+  @override Widget build(BuildContext context) => Scaffold(body: Row(children: [
+    Container(width: 64, color: const Color(0xFF17212B), child: Column(children: [
+      const SizedBox(height: 10), IconButton(onPressed: () => setState(() => menu = !menu), icon: const Icon(Icons.menu_rounded, color: Color(0xFF8FA3B8))),
+      const SizedBox(height: 12),
+      for (final item in [('Все чаты', Icons.forum_rounded), ('Избранное', Icons.bookmark_rounded), ('Личные', Icons.person_rounded), ('Группы', Icons.groups_rounded), ('Каналы', Icons.campaign_rounded)])
+        RailItem(label: item.$1, icon: item.$2, active: filter == item.$1, onTap: () => setState(() => filter = item.$1)),
+      const Spacer(), RailItem(label: 'Новый чат', icon: Icons.edit_rounded, onTap: newChat), const SizedBox(height: 12),
+    ])),
+    SizedBox(width: 390, child: Container(color: const Color(0xFF17212B), child: Column(children: [
+      Padding(padding: const EdgeInsets.fromLTRB(12, 12, 12, 9), child: Row(children: [
+        Expanded(child: TextField(controller: search, onChanged: (v) => setState(() => query = v), decoration: const InputDecoration(prefixIcon: Icon(Icons.search_rounded, size: 19), hintText: 'Search'))),
+        const SizedBox(width: 8), InkWell(onTap: profile, child: UserAvatar(user: widget.controller.me, size: 34)),
+      ])),
+      Expanded(child: chats.isEmpty ? const Center(child: Text('Чатов пока нет', style: TextStyle(color: Color(0xFF8296A9)))) : ListView.separated(
+        itemCount: chats.length, separatorBuilder: (_, _) => const Divider(height: 1, indent: 76),
+        itemBuilder: (context, i) {
+          final c = chats[i], peer = widget.controller.peerOf(c), active = c.id == selected;
+          return InkWell(onTap: () => select(c), child: Container(color: active ? const Color(0xFF243647) : Colors.transparent, padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9), child: Row(children: [
+            ChatAvatar(chat: c, peer: peer, size: 48), const SizedBox(width: 11),
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [Expanded(child: Text(widget.controller.titleOf(c), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700))), Text(time(c.sortAt), style: const TextStyle(fontSize: 11, color: Color(0xFF8296A9)))]),
+              const SizedBox(height: 4), Row(children: [
+                Expanded(child: Text(c.lastPreview.isEmpty ? 'Начните общение' : c.lastPreview, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Color(0xFF8FA3B8)))),
+                if (c.unread > 0) Container(padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2), decoration: BoxDecoration(color: const Color(0xFF3390EC), borderRadius: BorderRadius.circular(12)), child: Text('${c.unread}', style: const TextStyle(fontSize: 10))),
+              ]),
+            ])),
+          ])));
+        },
+      )),
+    ]))),
+    Expanded(child: selected == null ? const EmptyPane() : ConversationPane(key: ValueKey(selected), controller: widget.controller, chat: widget.controller.chats[selected!], scroll: scroll, composer: composer, sending: sending, onSend: send, onProfile: profile)),
+    if (menu) SideMenu(controller: widget.controller, close: () => setState(() => menu = false), profile: profile, newChat: newChat),
+  ]));
+  Future<void> profile() async {
+    final u = widget.controller.me; if (u == null) return;
+    await showDialog<void>(context: context, builder: (_) => ProfileDialog(user: u, signOut: () async { await Supabase.instance.client.auth.signOut(); }));
+  }
+  Future<void> newChat() async {
+    final q = TextEditingController(); List<MsUser> results = []; bool loading = false;
+    await showDialog<void>(context: context, builder: (d) => StatefulBuilder(builder: (ctx, setD) => AlertDialog(title: const Text('Новый чат'), content: SizedBox(width: 420, child: Column(mainAxisSize: MainAxisSize.min, children: [
+      TextField(controller: q, autofocus: true, decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'Имя или @ник'), onChanged: (v) async {
+        if (v.trim().length < 2) { setD(() => results = []); return; }
+        setD(() => loading = true); final found = await widget.controller.searchUsers(v.trim());
+        if (d.mounted) setD(() { results = found; loading = false; });
+      }),
+      if (loading) const LinearProgressIndicator(),
+      ...results.map((u) => ListTile(leading: UserAvatar(user: u, size: 38), title: Text(u.name), subtitle: Text('@${u.username}'), onTap: () async {
+        Navigator.pop(d); final id = await widget.controller.openDirect(u.id); final chat = widget.controller.chats[id]; if (chat != null) select(chat);
+      })),
+    ])), actions: [TextButton(onPressed: () => Navigator.pop(d), child: const Text('Закрыть'))])));
+    q.dispose();
+  }
+}
+
+class RailItem extends StatelessWidget {
+  const RailItem({super.key, required this.label, required this.icon, required this.onTap, this.active = false});
+  final String label; final IconData icon; final VoidCallback onTap; final bool active;
+  @override Widget build(BuildContext context) => Tooltip(message: label, child: InkWell(onTap: onTap, child: Container(width: 58, height: 60, margin: const EdgeInsets.symmetric(vertical: 2), decoration: BoxDecoration(color: active ? const Color(0xFF243647) : Colors.transparent, borderRadius: BorderRadius.circular(12)), child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+    Icon(icon, color: active ? const Color(0xFF62B0F6) : const Color(0xFF8296A9), size: 22), const SizedBox(height: 4), Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 9, color: active ? const Color(0xFF62B0F6) : const Color(0xFF8296A9))),
+  ]))));
+}
+
+class ConversationPane extends StatelessWidget {
+  const ConversationPane({super.key, required this.controller, required this.chat, required this.scroll, required this.composer, required this.sending, required this.onSend, required this.onProfile});
+  final MsController controller; final MsChat? chat; final ScrollController scroll; final TextEditingController composer; final bool sending; final VoidCallback onSend, onProfile;
+  @override Widget build(BuildContext context) {
+    final c = chat; if (c == null) return const EmptyPane();
+    return ListenableBuilder(listenable: controller, builder: (context, _) {
+      final messages = controller.messagesFor(c.id);
+      final peer = controller.peerOf(c);
+      return Column(children: [
+        Container(height: 66, padding: const EdgeInsets.symmetric(horizontal: 22), decoration: const BoxDecoration(color: Color(0xFF17212B), border: Border(bottom: BorderSide(color: Color(0xFF243342)))), child: Row(children: [
+          ChatAvatar(chat: c, peer: peer, size: 42), const SizedBox(width: 12),
+          Expanded(child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(controller.titleOf(c), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+            Text(c.kind == ChatKind.direct ? (peer?.online == true ? 'в сети' : 'был(а) недавно') : '${c.membersCount} участников', style: const TextStyle(color: Color(0xFF62B0F6), fontSize: 12)),
+          ])),
+          IconButton(onPressed: onProfile, icon: const Icon(Icons.more_vert_rounded)),
+        ])),
+        Expanded(child: Container(decoration: const BoxDecoration(gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFF111D2B), Color(0xFF0E1621)])), child: messages.isEmpty ? const Center(child: Text('Начните общение', style: TextStyle(color: Color(0xFF8296A9)))) : ListView.builder(
+          controller: scroll, padding: const EdgeInsets.fromLTRB(24, 22, 24, 22), itemCount: messages.length,
+          itemBuilder: (context, i) {
+            final m = messages[i], mine = m.senderId == controller.uid;
+            final sender = controller.user(m.senderId);
+            return Align(alignment: mine ? Alignment.centerRight : Alignment.centerLeft, child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 680), child: Container(
+              margin: const EdgeInsets.only(bottom: 7), padding: const EdgeInsets.fromLTRB(13, 9, 11, 7),
+              decoration: BoxDecoration(color: mine ? const Color(0xFF2B5278) : const Color(0xFF182533), borderRadius: BorderRadius.only(topLeft: const Radius.circular(15), topRight: const Radius.circular(15), bottomLeft: Radius.circular(mine ? 15 : 4), bottomRight: Radius.circular(mine ? 4 : 15))),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                if (!mine && c.kind != ChatKind.direct && sender != null) Padding(padding: const EdgeInsets.only(bottom: 3), child: Text(sender.name, style: const TextStyle(color: Color(0xFF62B0F6), fontSize: 12, fontWeight: FontWeight.w700))),
+                Text(m.isDeleted ? 'Сообщение удалено' : m.body, style: const TextStyle(fontSize: 14, height: 1.35)),
+                const SizedBox(height: 3), Align(alignment: Alignment.bottomRight, child: Text('${time(m.createdAt)}${mine ? (m.state == SendState.read ? '  ✓✓' : '  ✓') : ''}', style: const TextStyle(fontSize: 10, color: Color(0xFF8FA3B8)))),
+              ]),
+            )));
+          },
+        ))),
+        Container(padding: const EdgeInsets.fromLTRB(18, 10, 18, 12), decoration: const BoxDecoration(color: Color(0xFF17212B), border: Border(top: BorderSide(color: Color(0xFF243342)))), child: Row(children: [
+          IconButton(onPressed: () {}, icon: const Icon(Icons.attach_file_rounded, color: Color(0xFF8FA3B8))),
+          Expanded(child: TextField(controller: composer, minLines: 1, maxLines: 5, onSubmitted: (_) => onSend(), decoration: InputDecoration(hintText: 'Сообщение…', filled: true, fillColor: const Color(0xFF242F3D), border: OutlineInputBorder(borderRadius: BorderRadius.circular(22), borderSide: BorderSide.none), contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12)))),
+          const SizedBox(width: 8), IconButton.filled(onPressed: sending ? null : onSend, style: IconButton.styleFrom(backgroundColor: const Color(0xFF3390EC), fixedSize: const Size(44, 44)), icon: sending ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.send_rounded)),
+        ])),
+      ]);
+    });
+  }
+}
+
+class EmptyPane extends StatelessWidget {
+  const EmptyPane({super.key});
+  @override
+  Widget build(BuildContext context) => const ColoredBox(
+    color: Color(0xFF0E1621),
+    child: Center(
+      child: DecoratedBox(
+        decoration: BoxDecoration(color: Color(0xFF17212B), borderRadius: BorderRadius.all(Radius.circular(18))),
+        child: Padding(
+          padding: EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+          child: Text('Выберите чат, чтобы начать общение', style: TextStyle(color: Color(0xFFB4C4D3), fontSize: 13)),
+        ),
+      ),
+    ),
+  );
+}
+
+class SideMenu extends StatelessWidget {
+  const SideMenu({super.key, required this.controller, required this.close, required this.profile, required this.newChat});
+  final MsController controller; final VoidCallback close, profile, newChat;
+  @override Widget build(BuildContext context) => Container(width: 280, color: const Color(0xFF17212B), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    Container(height: 150, padding: const EdgeInsets.all(20), decoration: const BoxDecoration(gradient: LinearGradient(colors: [Color(0xFF225B91), Color(0xFF9B5B62)])), child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.end, children: [
+      UserAvatar(user: controller.me, size: 52), const SizedBox(height: 10), Text(controller.me?.name ?? 'REMsg', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17)), Text('@${controller.me?.username ?? ''}', style: const TextStyle(color: Color(0xFFD8E5F0), fontSize: 12)),
+    ])),
+    MenuRow(icon: Icons.account_circle_outlined, title: 'Мой профиль', onTap: profile),
+    MenuRow(icon: Icons.archive_outlined, title: 'Архив чатов', onTap: close),
+    MenuRow(icon: Icons.person_add_alt_1_outlined, title: 'Новый чат', onTap: newChat),
+    MenuRow(icon: Icons.group_add_outlined, title: 'Новая группа', onTap: () => createChat(context, ChatKind.group)),
+    MenuRow(icon: Icons.campaign_outlined, title: 'Новый канал', onTap: () => createChat(context, ChatKind.channel)),
+    MenuRow(icon: Icons.settings_outlined, title: 'Настройки', onTap: () => showDialog<void>(context: context, builder: (_) => const AlertDialog(title: Text('Настройки REMsg'), content: Text('Настройки оформления и уведомлений будут расширены в следующих сборках.'),))),
+    const Spacer(), const Padding(padding: EdgeInsets.all(18), child: Text('REMsg for Windows • Beta', style: TextStyle(color: Color(0xFF71869B), fontSize: 11))),
+  ]));
+  Future<void> createChat(BuildContext context, ChatKind kind) async {
+    final title = TextEditingController();
+    await showDialog<void>(context: context, builder: (ctx) => AlertDialog(
+      title: Text(kind == ChatKind.group ? 'Новая группа' : 'Новый канал'),
+      content: SizedBox(width: 360, child: TextField(controller: title, autofocus: true, decoration: const InputDecoration(hintText: 'Название'))),
+      actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена')), FilledButton(onPressed: () async {
+        final value = title.text.trim(); if (value.isEmpty) return;
+        Navigator.pop(ctx); await controller.createChat(kind: kind, title: value); close();
+      }, child: const Text('Создать'))],
+    ));
+    title.dispose();
+  }
+}
+class MenuRow extends StatelessWidget {
+  const MenuRow({super.key, required this.icon, required this.title, required this.onTap});
+  final IconData icon; final String title; final VoidCallback onTap;
+  @override Widget build(BuildContext context) => ListTile(dense: true, leading: Icon(icon, color: const Color(0xFF8FA3B8)), title: Text(title, style: const TextStyle(fontSize: 13)), onTap: onTap);
+}
+
+class ProfileDialog extends StatelessWidget {
+  const ProfileDialog({super.key, required this.user, required this.signOut});
+  final MsUser user; final Future<void> Function() signOut;
+  @override Widget build(BuildContext context) => AlertDialog(contentPadding: EdgeInsets.zero, content: SizedBox(width: 390, child: Column(mainAxisSize: MainAxisSize.min, children: [
+    Container(width: double.infinity, padding: const EdgeInsets.all(24), decoration: const BoxDecoration(gradient: LinearGradient(colors: [Color(0xFF225B91), Color(0xFF9B5B62)]), borderRadius: BorderRadius.vertical(top: Radius.circular(28))), child: Column(children: [
+      UserAvatar(user: user, size: 86), const SizedBox(height: 12), Text(user.name, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)), Text('@${user.username}', style: const TextStyle(color: Color(0xFFD8E5F0))), if (user.bio.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 10), child: Text(user.bio, textAlign: TextAlign.center)),
+    ])),
+    ListTile(leading: const Icon(Icons.info_outline), title: const Text('Профиль REMsg'), subtitle: Text(user.verified ? 'Подтверждённый аккаунт' : 'Пользователь REMsg')),
+    ListTile(leading: const Icon(Icons.logout_rounded), title: const Text('Выйти из аккаунта'), onTap: () async { Navigator.pop(context); await signOut(); }),
+  ])));
+}
+
+class UserAvatar extends StatelessWidget {
+  const UserAvatar({super.key, required this.user, required this.size});
+  final MsUser? user; final double size;
+  @override Widget build(BuildContext context) {
+    final u = user;
+    return CircleAvatar(radius: size / 2, backgroundColor: hexColor(u?.avatarColor ?? '#3390EC'), backgroundImage: u?.avatarUrl == null ? null : NetworkImage(u!.avatarUrl!), child: u?.avatarUrl == null ? Text(u?.initials ?? 'R', style: TextStyle(fontWeight: FontWeight.w800, fontSize: size * .32)) : null);
+  }
+}
+class ChatAvatar extends StatelessWidget {
+  const ChatAvatar({super.key, required this.chat, required this.peer, required this.size});
+  final MsChat chat; final MsUser? peer; final double size;
+  @override Widget build(BuildContext context) {
+    final image = chat.kind == ChatKind.direct ? peer?.avatarUrl : chat.avatarUrl;
+    final color = chat.kind == ChatKind.direct ? peer?.avatarColor : chat.avatarColor;
+    final title = chat.kind == ChatKind.direct ? peer?.name : chat.title;
+    return CircleAvatar(radius: size / 2, backgroundColor: hexColor(color ?? '#3390EC'), backgroundImage: image == null ? null : NetworkImage(image), child: image == null ? Text((title?.isNotEmpty == true ? title![0] : 'R').toUpperCase(), style: TextStyle(fontWeight: FontWeight.w800, fontSize: size * .32)) : null);
+  }
+}
+Color hexColor(String v) { try { return Color(int.parse(v.replaceFirst('#', ''), radix: 16) | 0xFF000000); } catch (_) { return const Color(0xFF3390EC); } }
+String time(DateTime d) { final n = DateTime.now(); if (d.year == n.year && d.month == n.month && d.day == n.day) return '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}'; return '${d.day.toString().padLeft(2, '0')}.${d.month.toString().padLeft(2, '0')}'; }
