@@ -6,7 +6,7 @@ import '../messenger/backend.dart';
 import '../messenger/controller.dart';
 import '../messenger/models.dart';
 import '../messenger/settings.dart';
-import '../messenger/messenger.dart' show MsThemed, MsBannerHost, msRoute;
+import '../messenger/messenger.dart' show MsThemed, MsBannerHost, msRoute, rootNavigatorKey;
 import '../messenger/ui/common.dart' as mobile_ui;
 import '../store.dart';
 import '../widgets/common.dart' show AppScope;
@@ -30,6 +30,7 @@ class REMsgDesktop extends StatelessWidget {
   final MsController controller;
   @override
   Widget build(BuildContext context) => MaterialApp(
+    navigatorKey: rootNavigatorKey,
     title: 'REMsg', debugShowCheckedModeBanner: false,
     theme: ThemeData(
       brightness: Brightness.dark, useMaterial3: true, fontFamily: 'Segoe UI',
