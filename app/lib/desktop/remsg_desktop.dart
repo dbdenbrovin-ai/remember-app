@@ -289,6 +289,7 @@ class _DesktopMessengerState extends State<DesktopMessenger> {
         close: () => setState(() => menu = false),
         profile: () { setState(() => menu = false); profile(); },
         newChat: () { setState(() => menu = false); newChat(); },
+        archive: () => setState(() { filter = 'Архив'; menu = false; }),
         settings: () {
           setState(() => menu = false);
           Navigator.of(context).push(msRoute(const SettingsTab()));
@@ -386,14 +387,14 @@ class EmptyPane extends StatelessWidget {
 }
 
 class SideMenu extends StatelessWidget {
-  const SideMenu({super.key, required this.controller, required this.close, required this.profile, required this.newChat, required this.settings});
-  final MsController controller; final VoidCallback close, profile, newChat, settings;
+  const SideMenu({super.key, required this.controller, required this.close, required this.profile, required this.newChat, required this.settings, required this.archive});
+  final MsController controller; final VoidCallback close, profile, newChat, settings, archive;
   @override Widget build(BuildContext context) => Container(width: 280, color: const Color(0xFF17212B), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
     Container(height: 150, padding: const EdgeInsets.all(20), decoration: const BoxDecoration(gradient: LinearGradient(colors: [Color(0xFF225B91), Color(0xFF9B5B62)])), child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.end, children: [
       UserAvatar(user: controller.me, size: 52), const SizedBox(height: 10), mobile_ui.NameLine(name: controller.me?.name ?? 'REMsg', verified: controller.me?.verified ?? false, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17, color: Colors.white)), Text('@${controller.me?.username ?? ''}', style: const TextStyle(color: Color(0xFFD8E5F0), fontSize: 12)),
     ])),
     MenuRow(icon: Icons.account_circle_outlined, title: 'Мой профиль', onTap: profile),
-    MenuRow(icon: Icons.archive_outlined, title: 'Архив чатов', onTap: () { close(); /* archive is available in the left navigation */ }),
+    MenuRow(icon: Icons.archive_outlined, title: 'Архив чатов', onTap: archive),
     MenuRow(icon: Icons.person_add_alt_1_outlined, title: 'Новый чат', onTap: newChat),
     MenuRow(icon: Icons.group_add_outlined, title: 'Новая группа', onTap: () => createChat(context, ChatKind.group)),
     MenuRow(icon: Icons.campaign_outlined, title: 'Новый канал', onTap: () => createChat(context, ChatKind.channel)),
