@@ -6,7 +6,7 @@ import '../messenger/backend.dart';
 import '../messenger/controller.dart';
 import '../messenger/models.dart';
 import '../messenger/settings.dart';
-import '../messenger/messenger.dart' show MsThemed, msRoute;
+import '../messenger/messenger.dart' show MsThemed, MsBannerHost, msRoute;
 import '../messenger/ui/common.dart' as mobile_ui;
 import '../store.dart';
 import '../widgets/common.dart' show AppScope;
@@ -39,7 +39,10 @@ class REMsgDesktop extends StatelessWidget {
     builder: (context, child) => MsThemed(
       child: mobile_ui.MsScope(
         controller: controller,
-        child: AppScope(store: _desktopCompatibilityStore, child: child ?? const SizedBox.shrink()),
+        child: AppScope(
+          store: _desktopCompatibilityStore,
+          child: MsBannerHost(child: child ?? const SizedBox.shrink()),
+        ),
       ),
     ),
     home: DesktopGate(controller: controller),
@@ -222,8 +225,9 @@ class _DesktopMessengerState extends State<DesktopMessenger> {
   List<MsChat> get chats => widget.controller.sortedChats.where((c) {
     final t = widget.controller.titleOf(c).toLowerCase();
     final matches = query.isEmpty || t.contains(query.toLowerCase()) || c.lastPreview.toLowerCase().contains(query.toLowerCase());
+    final archived = filter == 'Архив' ? c.archived : !c.archived;
     final kind = filter == 'Группы' ? c.kind == ChatKind.group : filter == 'Каналы' ? c.kind == ChatKind.channel : filter == 'Личные' ? c.kind == ChatKind.direct : filter == 'Избранное' ? c.isSaved : true;
-    return matches && kind;
+    return matches && kind && archived;
   }).toList();
   void select(MsChat c) {
     setState(() { selected = c.id; menu = false; });
@@ -238,7 +242,7 @@ class _DesktopMessengerState extends State<DesktopMessenger> {
     Container(width: 64, color: const Color(0xFF17212B), child: Column(children: [
       const SizedBox(height: 10), IconButton(onPressed: () => setState(() => menu = !menu), icon: const Icon(Icons.menu_rounded, color: Color(0xFF8FA3B8))),
       const SizedBox(height: 12),
-      for (final item in [('Все чаты', Icons.forum_rounded), ('Избранное', Icons.bookmark_rounded), ('Личные', Icons.person_rounded), ('Группы', Icons.groups_rounded), ('Каналы', Icons.campaign_rounded)])
+      for (final item in [('Все чаты', Icons.forum_rounded), ('Избранное', Icons.bookmark_rounded), ('Личные', Icons.person_rounded), ('Группы', Icons.groups_rounded), ('Каналы', Icons.campaign_rounded), ('Архив', Icons.archive_rounded)])
         RailItem(label: item.$1, icon: item.$2, active: filter == item.$1, onTap: () => setState(() => filter = item.$1)),
       const Spacer(), RailItem(label: 'Новый чат', icon: Icons.edit_rounded, onTap: newChat), const SizedBox(height: 12),
     ])),
@@ -283,8 +287,8 @@ class _DesktopMessengerState extends State<DesktopMessenger> {
       child: SideMenu(
         controller: widget.controller,
         close: () => setState(() => menu = false),
-        profile: profile,
-        newChat: newChat,
+        profile: () { setState(() => menu = false); profile(); },
+        newChat: () { setState(() => menu = false); newChat(); },
         settings: () {
           setState(() => menu = false);
           Navigator.of(context).push(msRoute(const SettingsTab()));
@@ -389,7 +393,7 @@ class SideMenu extends StatelessWidget {
       UserAvatar(user: controller.me, size: 52), const SizedBox(height: 10), mobile_ui.NameLine(name: controller.me?.name ?? 'REMsg', verified: controller.me?.verified ?? false, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17, color: Colors.white)), Text('@${controller.me?.username ?? ''}', style: const TextStyle(color: Color(0xFFD8E5F0), fontSize: 12)),
     ])),
     MenuRow(icon: Icons.account_circle_outlined, title: 'Мой профиль', onTap: profile),
-    MenuRow(icon: Icons.archive_outlined, title: 'Архив чатов', onTap: close),
+    MenuRow(icon: Icons.archive_outlined, title: 'Архив чатов', onTap: () { close(); /* archive is available in the left navigation */ }),
     MenuRow(icon: Icons.person_add_alt_1_outlined, title: 'Новый чат', onTap: newChat),
     MenuRow(icon: Icons.group_add_outlined, title: 'Новая группа', onTap: () => createChat(context, ChatKind.group)),
     MenuRow(icon: Icons.campaign_outlined, title: 'Новый канал', onTap: () => createChat(context, ChatKind.channel)),
