@@ -257,7 +257,26 @@ class _DesktopMessengerState extends State<DesktopMessenger> {
         itemCount: chats.length, separatorBuilder: (_, _) => const Divider(height: 1, indent: 76),
         itemBuilder: (context, i) {
           final c = chats[i], peer = widget.controller.peerOf(c), active = c.id == selected;
-          return InkWell(onTap: () => select(c), child: Container(color: active ? const Color(0xFF243647) : Colors.transparent, padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9), child: Row(children: [
+          return InkWell(
+            onTap: () => select(c),
+            onSecondaryTapDown: (details) async {
+              final point = details.globalPosition;
+              final choice = await showMenu<String>(
+                context: context,
+                position: RelativeRect.fromLTRB(point.dx, point.dy,
+                  MediaQuery.sizeOf(context).width - point.dx,
+                  MediaQuery.sizeOf(context).height - point.dy),
+                items: [
+                  PopupMenuItem(value: 'pin', child: Text(c.pinned ? 'Открепить' : 'Закрепить')),
+                  PopupMenuItem(value: 'mute', child: Text(c.muted ? 'Включить звук' : 'Без звука')),
+                  PopupMenuItem(value: 'archive', child: Text(c.archived ? 'Вернуть из архива' : 'В архив')),
+                ],
+              );
+              if (choice == 'pin') await widget.controller.setPinned(c, !c.pinned);
+              if (choice == 'mute') await widget.controller.setMuted(c, !c.muted);
+              if (choice == 'archive') await widget.controller.setArchived(c, !c.archived);
+            },
+            child: Container(color: active ? const Color(0xFF243647) : Colors.transparent, padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9), child: Row(children: [
             mobile_ui.ChatAvatar(c, size: 48), const SizedBox(width: 11),
             Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Row(children: [Expanded(child: mobile_ui.NameLine(name: widget.controller.titleOf(c), verified: c.kind == ChatKind.direct && (peer?.verified ?? false), emoji: c.kind == ChatKind.direct ? peer?.emojiStatus : null, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700))), Text(time(c.sortAt), style: const TextStyle(fontSize: 11, color: Color(0xFF8296A9)))]),
