@@ -106,19 +106,81 @@ class _DesktopLoginState extends State<DesktopLogin> {
     finally { if (mounted) setState(() => busy = false); }
   }
   @override void dispose() { email.dispose(); password.dispose(); super.dispose(); }
-  @override Widget build(BuildContext context) => Scaffold(
+  @override
+  Widget build(BuildContext context) => Scaffold(
     body: Stack(children: [
-      const Positioned.fill(child: DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFF152A3E), Color(0xFF0E1621), Color(0xFF1C2637)])))),
-      Center(child: SizedBox(width: 420, child: Card(color: const Color(0xFF17212B), child: Padding(padding: const EdgeInsets.all(34), child: Column(mainAxisSize: MainAxisSize.min, children: [
-        Container(width: 68, height: 68, decoration: BoxDecoration(color: const Color(0xFF3390EC), borderRadius: BorderRadius.circular(20)), child: const Icon(Icons.forum_rounded, size: 36, color: Colors.white)),
-        const SizedBox(height: 18), const Text('REMsg', style: TextStyle(fontSize: 30, fontWeight: FontWeight.w800)),
-        const SizedBox(height: 7), const Text('Войдите в свой аккаунт', style: TextStyle(color: Color(0xFF8FA3B8))),
-        const SizedBox(height: 26), TextField(controller: email, keyboardType: TextInputType.emailAddress, decoration: const InputDecoration(prefixIcon: Icon(Icons.alternate_email), hintText: 'Email')),
-        const SizedBox(height: 12), TextField(controller: password, obscureText: hide, onSubmitted: (_) => login(), decoration: InputDecoration(prefixIcon: const Icon(Icons.lock_outline), hintText: 'Пароль', suffixIcon: IconButton(onPressed: () => setState(() => hide = !hide), icon: Icon(hide ? Icons.visibility_outlined : Icons.visibility_off_outlined)))),
-        if (error != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(error!, style: const TextStyle(color: Color(0xFFFF7777)))),
-        const SizedBox(height: 22), SizedBox(width: double.infinity, height: 48, child: FilledButton(onPressed: busy ? null : login, child: busy ? const CircularProgressIndicator() : const Text('Войти'))),
-        const SizedBox(height: 14), const Text('Используйте тот же аккаунт, что и в мобильном REMsg.', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: Color(0xFF71869B))),
-      ]))))),
+      const Positioned.fill(child: DecoratedBox(decoration: BoxDecoration(
+        gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
+          colors: [Color(0xFF152A3E), Color(0xFF0E1621), Color(0xFF1C2637)]),
+      ))),
+      Positioned(top: -150, right: -80, child: Container(width: 420, height: 420,
+        decoration: BoxDecoration(shape: BoxShape.circle, color: const Color(0xFF3390EC).withValues(alpha: .10)))),
+      Center(child: LayoutBuilder(builder: (context, constraints) {
+        final wide = constraints.maxWidth > 900;
+        return ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: wide ? 920 : 460),
+          child: Card(color: const Color(0xFF17212B), clipBehavior: Clip.antiAlias,
+            child: wide ? IntrinsicHeight(child: Row(children: [
+              Expanded(flex: 5, child: Container(padding: const EdgeInsets.all(42),
+                decoration: const BoxDecoration(gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
+                  colors: [Color(0xFF1D4D78), Color(0xFF17212B)])),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.center, children: [
+                  Container(width: 66, height: 66, decoration: BoxDecoration(color: const Color(0xFF3390EC), borderRadius: BorderRadius.circular(20)),
+                    child: const Icon(Icons.forum_rounded, size: 36, color: Colors.white)),
+                  const SizedBox(height: 26),
+                  const Text('REMsg', style: TextStyle(fontSize: 42, fontWeight: FontWeight.w900, letterSpacing: -.8)),
+                  const SizedBox(height: 10),
+                  const Text('Your conversations.\nYour communities. One place.',
+                    style: TextStyle(fontSize: 19, height: 1.4, color: Color(0xFFD8E7F5), fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 32),
+                  const _LoginFeature(icon: Icons.translate_rounded, text: 'Автоматический перевод'),
+                  const _LoginFeature(icon: Icons.groups_rounded, text: 'Группы и каналы'),
+                  const _LoginFeature(icon: Icons.devices_rounded, text: 'Один аккаунт на всех устройствах'),
+                ]))),
+              Container(width: 1, color: const Color(0xFF263747)),
+              Expanded(flex: 4, child: Padding(padding: const EdgeInsets.all(38), child: _loginForm())),
+            ])) : Padding(padding: const EdgeInsets.all(30), child: _loginForm()),
+          ),
+        );
+      })),
+    ]),
+  );
+
+  Widget _loginForm() => Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    const Text('Вход в REMsg', style: TextStyle(fontSize: 25, fontWeight: FontWeight.w800)),
+    const SizedBox(height: 7),
+    const Text('Используйте аккаунт мобильного REMsg', style: TextStyle(color: Color(0xFF8FA3B8), fontSize: 13)),
+    const SizedBox(height: 28),
+    TextField(controller: email, keyboardType: TextInputType.emailAddress,
+      decoration: const InputDecoration(prefixIcon: Icon(Icons.alternate_email), hintText: 'Email')),
+    const SizedBox(height: 14),
+    TextField(controller: password, obscureText: hide, onSubmitted: (_) => login(),
+      decoration: InputDecoration(prefixIcon: const Icon(Icons.lock_outline), hintText: 'Пароль',
+        suffixIcon: IconButton(onPressed: () => setState(() => hide = !hide),
+          icon: Icon(hide ? Icons.visibility_outlined : Icons.visibility_off_outlined)))),
+    if (error != null) Padding(padding: const EdgeInsets.only(top: 12),
+      child: Text(error!, style: const TextStyle(color: Color(0xFFFF7777)))),
+    const SizedBox(height: 22),
+    SizedBox(height: 48, child: FilledButton(onPressed: busy ? null : login,
+      child: busy ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)) : const Text('Войти'))),
+    const SizedBox(height: 18),
+    const Text('Защищённое подключение к вашему аккаунту REMsg.', textAlign: TextAlign.center,
+      style: TextStyle(fontSize: 11, color: Color(0xFF71869B))),
+  ]);
+
+}
+
+class _LoginFeature extends StatelessWidget {
+  const _LoginFeature({required this.icon, required this.text});
+  final IconData icon;
+  final String text;
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 15),
+    child: Row(children: [
+      Icon(icon, size: 20, color: const Color(0xFF62B0F6)),
+      const SizedBox(width: 12),
+      Text(text, style: const TextStyle(color: Color(0xFFD8E7F5), fontSize: 13)),
     ]),
   );
 }
