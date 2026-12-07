@@ -291,6 +291,7 @@ class _DesktopMessengerState extends State<DesktopMessenger> {
         profile: () { setState(() => menu = false); profile(); },
         newChat: () { setState(() => menu = false); newChat(); },
         archive: () => setState(() { filter = 'Архив'; menu = false; }),
+        openChat: select,
         settings: () {
           setState(() => menu = false);
           Navigator.of(context).push(msRoute(const SettingsTab()));
@@ -389,8 +390,9 @@ class EmptyPane extends StatelessWidget {
 }
 
 class SideMenu extends StatelessWidget {
-  const SideMenu({super.key, required this.controller, required this.close, required this.profile, required this.newChat, required this.settings, required this.archive});
+  const SideMenu({super.key, required this.controller, required this.close, required this.profile, required this.newChat, required this.settings, required this.archive, required this.openChat});
   final MsController controller; final VoidCallback close, profile, newChat, settings, archive;
+  final ValueChanged<MsChat> openChat;
   @override Widget build(BuildContext context) => Container(width: 280, color: const Color(0xFF17212B), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
     Container(height: 150, padding: const EdgeInsets.all(20), decoration: const BoxDecoration(gradient: LinearGradient(colors: [Color(0xFF225B91), Color(0xFF9B5B62)])), child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.end, children: [
       UserAvatar(user: controller.me, size: 52), const SizedBox(height: 10), mobile_ui.NameLine(name: controller.me?.name ?? 'REMsg', verified: controller.me?.verified ?? false, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17, color: Colors.white)), Text('@${controller.me?.username ?? ''}', style: const TextStyle(color: Color(0xFFD8E5F0), fontSize: 12)),
@@ -424,7 +426,7 @@ class SideMenu extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                TextField(controller: title, maxLength: 100, decoration: const InputDecoration(labelText: 'Название')),
+                TextField(controller: title, maxLength: 100, onChanged: (_) => setDialog(() {}), decoration: const InputDecoration(labelText: 'Название')),
                 const SizedBox(height: 8),
                 TextField(controller: description, maxLines: 2, maxLength: 255, decoration: const InputDecoration(labelText: 'Описание')),
                 if (kind == ChatKind.channel) ...[
@@ -500,7 +502,7 @@ class SideMenu extends StatelessWidget {
               onPressed: creating || title.text.trim().isEmpty ? null : () async {
                 setDialog(() => creating = true);
                 try {
-                  await controller.createChat(
+                  final createdId = await controller.createChat(
                     kind: kind,
                     title: title.text.trim(),
                     description: description.text.trim(),
@@ -510,6 +512,8 @@ class SideMenu extends StatelessWidget {
                   );
                   if (dialogContext.mounted) Navigator.pop(dialogContext);
                   close();
+                  final createdChat = controller.chats[createdId];
+                  if (createdChat != null) openChat(createdChat);
                 } catch (e) {
                   if (dialogContext.mounted) {
                     setDialog(() => creating = false);
@@ -527,7 +531,9 @@ class SideMenu extends StatelessWidget {
     description.dispose();
     search.dispose();
     username.dispose();
-  }}
+  }
+}
+
 class MenuRow extends StatelessWidget {
   const MenuRow({super.key, required this.icon, required this.title, required this.onTap});
   final IconData icon; final String title; final VoidCallback onTap;
