@@ -118,21 +118,29 @@ class BackToRemember extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
-    final ios = Theme.of(context).platform == TargetPlatform.iOS;
+    final platform = Theme.of(context).platform;
+    final ios = platform == TargetPlatform.iOS;
+    final desktop = platform == TargetPlatform.windows;
     return Semantics(
       button: true,
-      label: tr('Назад в Remember!', 'Back to Remember!'),
+      label: desktop ? 'Back to REMsg' : tr('Назад в Remember!', 'Back to Remember!'),
       child: InkWell(
         key: const ValueKey('remsg-back-to-remember'),
         borderRadius: BorderRadius.circular(20),
-        onTap: () => leaveMessenger(context),
+        onTap: () {
+          if (desktop) {
+            Navigator.of(context).maybePop();
+          } else {
+            leaveMessenger(context);
+          }
+        },
         child: Padding(
           padding: EdgeInsets.only(left: ios ? 6 : 10, right: 4),
           child: Row(mainAxisSize: MainAxisSize.min, children: [
             Icon(ios ? Icons.arrow_back_ios_new_rounded : Icons.arrow_back_rounded, size: ios ? 20 : 22, color: p.accent),
             SizedBox(width: ios ? 2 : 6),
             Flexible(
-              child: Text('Remember!', maxLines: 1, overflow: TextOverflow.fade, softWrap: false,
+              child: Text(desktop ? 'REMsg' : 'Remember!', maxLines: 1, overflow: TextOverflow.fade, softWrap: false,
                   style: TextStyle(fontSize: ios ? 17 : 15.5, fontWeight: ios ? FontWeight.w600 : FontWeight.w800, color: p.accent)),
             ),
           ]),
