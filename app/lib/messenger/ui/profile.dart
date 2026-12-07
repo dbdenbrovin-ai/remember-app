@@ -185,7 +185,7 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
             Clipboard.setData(ClipboardData(text: '@${u.username}'));
             context.msToast(tr('Скопировано', 'Copied'), icon: Icons.copy_rounded);
           }),
-          if (u.verified) _InfoRow(label: tr('статус', 'status'), value: tr('Подтверждённый аккаунт Remember!', 'Verified Remember! account'), leading: VerifiedMark(color: accent)),
+          if (u.verified) _InfoRow(label: tr('статус', 'status'), value: Theme.of(context).platform == TargetPlatform.windows ? tr('Подтверждённый аккаунт REMsg', 'Verified REMsg account') : tr('Подтверждённый аккаунт Remember!', 'Verified Remember! account'), leading: VerifiedMark(color: accent)),
         ]),
         ...widgets,
         const SizedBox(height: 30),
@@ -484,7 +484,8 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
         MsSection(children: [
           MsTile(icon: Icons.photo_camera_rounded, title: tr('Выбрать фотографию', 'Set new photo'), onTap: _photo),
           if (_u.avatarUrl != null) MsTile(icon: Icons.hide_image_outlined, iconColor: p.danger, title: tr('Убрать фото', 'Remove photo'), onTap: () => setState(() => _u = _u.copyWith(clearAvatar: true))),
-          MsTile(icon: Icons.sync_rounded, iconColor: const Color(0xFF5B6CF0), title: tr('Взять из Remember!', 'Copy from Remember!'), subtitle: tr('Аватар и имя из основного профиля', 'Photo and name from your main profile'), onTap: _syncRemember),
+          if (Theme.of(context).platform != TargetPlatform.windows)
+            MsTile(icon: Icons.sync_rounded, iconColor: const Color(0xFF5B6CF0), title: tr('Взять из Remember!', 'Copy from Remember!'), subtitle: tr('Аватар и имя из основного профиля', 'Photo and name from your main profile'), onTap: _syncRemember),
         ]),
         MsSection(title: tr('Имя и описание', 'Name & bio'), children: [
           Padding(padding: const EdgeInsets.fromLTRB(12, 10, 12, 6), child: TextField(controller: _name, maxLength: 64, onChanged: (_) => setState(() {}), decoration: InputDecoration(labelText: tr('Имя', 'Name'), counterText: ''))),
@@ -492,7 +493,9 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
         ]),
         MsSection(
           title: 'Username',
-          footer: tr('Username задаётся при регистрации в Remember! и не меняется в мессенджере.', 'Your username is set at Remember! registration and cannot be changed here.'),
+          footer: Theme.of(context).platform == TargetPlatform.windows
+              ? tr('Username закреплён за вашим аккаунтом REMsg.', 'Your username is linked to your REMsg account.')
+              : tr('Username задаётся при регистрации в Remember! и не меняется в мессенджере.', 'Your username is set at Remember! registration and cannot be changed here.'),
           children: [MsTile(icon: Icons.alternate_email_rounded, iconColor: const Color(0xFF8E8E93), title: '@${_u.username}', trailing: Icon(Icons.lock_outline_rounded, color: p.muted, size: 20))],
         ),
         MsSection(title: tr('Эмодзи-статус', 'Emoji status'), children: [
