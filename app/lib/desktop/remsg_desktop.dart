@@ -7,9 +7,13 @@ import '../messenger/controller.dart';
 import '../messenger/models.dart';
 import '../messenger/settings.dart';
 import '../messenger/messenger.dart' show MsThemed, msRoute;
-import '../messenger/ui/common.dart' show MsScope, MsAvatar, NameLine;
+import '../messenger/ui/common.dart' as mobile_ui;
+import '../store.dart';
+import '../widgets/common.dart' show AppScope;
 import '../messenger/ui/chat_screen.dart' show ChatScreen;
 import '../messenger/ui/settings_screens.dart' show SettingsTab;
+
+final _desktopCompatibilityStore = AppStore();
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -33,7 +37,10 @@ class REMsgDesktop extends StatelessWidget {
       dividerColor: const Color(0xFF243342),
     ),
     builder: (context, child) => MsThemed(
-      child: MsScope(controller: controller, child: child ?? const SizedBox.shrink()),
+      child: mobile_ui.MsScope(
+        controller: controller,
+        child: AppScope(store: _desktopCompatibilityStore, child: child ?? const SizedBox.shrink()),
+      ),
     ),
     home: DesktopGate(controller: controller),
   );
@@ -183,9 +190,9 @@ class _DesktopMessengerState extends State<DesktopMessenger> {
         itemBuilder: (context, i) {
           final c = chats[i], peer = widget.controller.peerOf(c), active = c.id == selected;
           return InkWell(onTap: () => select(c), child: Container(color: active ? const Color(0xFF243647) : Colors.transparent, padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9), child: Row(children: [
-            ChatAvatar(chat: c, peer: peer, size: 48), const SizedBox(width: 11),
+            mobile_ui.ChatAvatar(c, size: 48), const SizedBox(width: 11),
             Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Row(children: [Expanded(child: Text(widget.controller.titleOf(c), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700))), Text(time(c.sortAt), style: const TextStyle(fontSize: 11, color: Color(0xFF8296A9)))]),
+              Row(children: [Expanded(child: mobile_ui.NameLine(name: widget.controller.titleOf(c), verified: c.kind == ChatKind.direct && (peer?.verified ?? false), emoji: c.kind == ChatKind.direct ? peer?.emojiStatus : null, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700))), Text(time(c.sortAt), style: const TextStyle(fontSize: 11, color: Color(0xFF8296A9)))]),
               const SizedBox(height: 4), Row(children: [
                 Expanded(child: Text(c.lastPreview.isEmpty ? 'Начните общение' : c.lastPreview, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Color(0xFF8FA3B8)))),
                 if (c.unread > 0) Container(padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2), decoration: BoxDecoration(color: const Color(0xFF3390EC), borderRadius: BorderRadius.circular(12)), child: Text('${c.unread}', style: const TextStyle(fontSize: 10))),
@@ -317,7 +324,7 @@ class SideMenu extends StatelessWidget {
   final MsController controller; final VoidCallback close, profile, newChat, settings;
   @override Widget build(BuildContext context) => Container(width: 280, color: const Color(0xFF17212B), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
     Container(height: 150, padding: const EdgeInsets.all(20), decoration: const BoxDecoration(gradient: LinearGradient(colors: [Color(0xFF225B91), Color(0xFF9B5B62)])), child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.end, children: [
-      UserAvatar(user: controller.me, size: 52), const SizedBox(height: 10), Text(controller.me?.name ?? 'REMsg', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17)), Text('@${controller.me?.username ?? ''}', style: const TextStyle(color: Color(0xFFD8E5F0), fontSize: 12)),
+      UserAvatar(user: controller.me, size: 52), const SizedBox(height: 10), mobile_ui.NameLine(name: controller.me?.name ?? 'REMsg', verified: controller.me?.verified ?? false, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17, color: Colors.white)), Text('@${controller.me?.username ?? ''}', style: const TextStyle(color: Color(0xFFD8E5F0), fontSize: 12)),
     ])),
     MenuRow(icon: Icons.account_circle_outlined, title: 'Мой профиль', onTap: profile),
     MenuRow(icon: Icons.archive_outlined, title: 'Архив чатов', onTap: close),
@@ -351,7 +358,7 @@ class ProfileDialog extends StatelessWidget {
   final MsUser user; final Future<void> Function() signOut;
   @override Widget build(BuildContext context) => AlertDialog(contentPadding: EdgeInsets.zero, content: SizedBox(width: 390, child: Column(mainAxisSize: MainAxisSize.min, children: [
     Container(width: double.infinity, padding: const EdgeInsets.all(24), decoration: const BoxDecoration(gradient: LinearGradient(colors: [Color(0xFF225B91), Color(0xFF9B5B62)]), borderRadius: BorderRadius.vertical(top: Radius.circular(28))), child: Column(children: [
-      UserAvatar(user: user, size: 86), const SizedBox(height: 12), NameLine(name: user.name, verified: user.verified, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)), Text('@${user.username}', style: const TextStyle(color: Color(0xFFD8E5F0))), if (user.bio.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 10), child: Text(user.bio, textAlign: TextAlign.center)),
+      UserAvatar(user: user, size: 86), const SizedBox(height: 12), mobile_ui.NameLine(name: user.name, verified: user.verified, emoji: user.emojiStatus, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)), Text('@${user.username}', style: const TextStyle(color: Color(0xFFD8E5F0))), if (user.bio.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 10), child: Text(user.bio, textAlign: TextAlign.center)),
     ])),
     ListTile(leading: const Icon(Icons.logout_rounded), title: const Text('Выйти из аккаунта'), onTap: () async { Navigator.pop(context); await signOut(); }),
   ])));
@@ -362,7 +369,7 @@ class UserAvatar extends StatelessWidget {
   final MsUser? user; final double size;
   @override Widget build(BuildContext context) {
     final u = user;
-    return MsAvatar.user(u, size: size, showFrame: true, showOnline: true);
+    return mobile_ui.MsAvatar.user(u, size: size, showFrame: true, showOnline: true);
   }
 }
 class ChatAvatar extends StatelessWidget {
