@@ -12,6 +12,7 @@ import '../store.dart';
 import '../widgets/common.dart' show AppScope;
 import '../messenger/ui/chat_screen.dart' show ChatScreen;
 import '../messenger/ui/settings_screens.dart' show SettingsTab;
+import '../messenger/ui/profile.dart' show UserProfileScreen;
 
 final _desktopCompatibilityStore = AppStore();
 
@@ -298,8 +299,9 @@ class _DesktopMessengerState extends State<DesktopMessenger> {
     ),
   ]));
   Future<void> profile() async {
-    final u = widget.controller.me; if (u == null) return;
-    await showDialog<void>(context: context, builder: (_) => ProfileDialog(user: u, signOut: () async { await Supabase.instance.client.auth.signOut(); }));
+    final u = widget.controller.me;
+    if (u == null) return;
+    await Navigator.of(context).push(msRoute(UserProfileScreen(userId: u.id)));
   }
   Future<void> newChat() async {
     final q = TextEditingController(); List<MsUser> results = []; bool loading = false;
