@@ -6,7 +6,7 @@ import '../messenger/backend.dart';
 import '../messenger/controller.dart';
 import '../messenger/models.dart';
 import '../messenger/settings.dart';
-import '../messenger/messenger.dart' show MsThemed, MsBannerHost, msRoute, rootNavigatorKey;
+import '../messenger/messenger.dart' show MsThemed, MsBannerHost, rootNavigatorKey;
 import '../messenger/ui/common.dart' as mobile_ui;
 import '../store.dart';
 import '../widgets/common.dart' show AppScope;
@@ -314,7 +314,7 @@ class _DesktopMessengerState extends State<DesktopMessenger> {
         openChat: select,
         settings: () {
           setState(() => menu = false);
-          Navigator.of(context).push(msRoute(const SettingsTab()));
+          _showDesktopWindow(context, page: const SettingsTab(), width: 900, height: 720);
         },
       ),
     ),
@@ -322,7 +322,7 @@ class _DesktopMessengerState extends State<DesktopMessenger> {
   Future<void> profile() async {
     final u = widget.controller.me;
     if (u == null) return;
-    await Navigator.of(context).push(msRoute(UserProfileScreen(userId: u.id)));
+    await _showDesktopWindow(context, page: UserProfileScreen(userId: u.id), width: 500, height: 620);
   }
   Future<void> newChat() async {
     final q = TextEditingController(); List<MsUser> results = []; bool loading = false;
@@ -339,6 +339,39 @@ class _DesktopMessengerState extends State<DesktopMessenger> {
     ])), actions: [TextButton(onPressed: () => Navigator.pop(d), child: const Text('Закрыть'))])));
     q.dispose();
   }
+}
+
+Future<void> _showDesktopWindow(
+  BuildContext context, {
+  required Widget page,
+  required double width,
+  required double height,
+}) async {
+  await showDialog<void>(
+    context: context,
+    barrierDismissible: true,
+    barrierColor: Colors.black.withValues(alpha: .58),
+    builder: (dialogContext) {
+      final size = MediaQuery.sizeOf(dialogContext);
+      final dialogWidth = (size.width - 48).clamp(320.0, width).toDouble();
+      final dialogHeight = (size.height - 48).clamp(320.0, height).toDouble();
+      return Dialog(
+        backgroundColor: const Color(0xFF17212B),
+        surfaceTintColor: Colors.transparent,
+        insetPadding: const EdgeInsets.all(24),
+        clipBehavior: Clip.antiAlias,
+        child: SizedBox(
+          width: dialogWidth,
+          height: dialogHeight,
+          child: Navigator(
+            onGenerateInitialRoutes: (_, _) => [
+              MaterialPageRoute<void>(builder: (_) => page),
+            ],
+          ),
+        ),
+      );
+    },
+  );
 }
 
 class RailItem extends StatelessWidget {
