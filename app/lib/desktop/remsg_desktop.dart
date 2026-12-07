@@ -474,10 +474,12 @@ class SideMenu extends StatelessWidget {
                       }
                       setDialog(() => loading = true);
                       final found = await controller.searchUsers(value.trim());
-                      if (dialogContext.mounted) setDialog(() {
-                        results = found.where((u) => !selected.containsKey(u.id)).toList();
-                        loading = false;
-                      });
+                      if (dialogContext.mounted) {
+                        setDialog(() {
+                          results = found.where((u) => !selected.containsKey(u.id)).toList();
+                          loading = false;
+                        });
+                      }
                     },
                   ),
                   if (selected.isNotEmpty)
