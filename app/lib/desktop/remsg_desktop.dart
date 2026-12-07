@@ -405,17 +405,129 @@ class SideMenu extends StatelessWidget {
   ]));
   Future<void> createChat(BuildContext context, ChatKind kind) async {
     final title = TextEditingController();
-    await showDialog<void>(context: context, builder: (ctx) => AlertDialog(
-      title: Text(kind == ChatKind.group ? 'Новая группа' : 'Новый канал'),
-      content: SizedBox(width: 360, child: TextField(controller: title, autofocus: true, decoration: const InputDecoration(hintText: 'Название'))),
-      actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена')), FilledButton(onPressed: () async {
-        final value = title.text.trim(); if (value.isEmpty) return;
-        Navigator.pop(ctx); await controller.createChat(kind: kind, title: value); close();
-      }, child: const Text('Создать'))],
-    ));
+    final description = TextEditingController();
+    final search = TextEditingController();
+    final username = TextEditingController();
+    final selected = <String, MsUser>{};
+    List<MsUser> results = [];
+    var loading = false;
+    var isPublic = false;
+    var creating = false;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (ctx, setDialog) => AlertDialog(
+          title: Text(kind == ChatKind.group ? 'Новая группа' : 'Новый канал'),
+          content: SizedBox(
+            width: 470,
+            height: 520,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(controller: title, maxLength: 100, decoration: const InputDecoration(labelText: 'Название')),
+                const SizedBox(height: 8),
+                TextField(controller: description, maxLines: 2, maxLength: 255, decoration: const InputDecoration(labelText: 'Описание')),
+                if (kind == ChatKind.channel) ...[
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    value: isPublic,
+                    onChanged: (v) => setDialog(() => isPublic = v),
+                    title: const Text('Публичный канал'),
+                    subtitle: const Text('Публичный канал можно найти по ссылке'),
+                  ),
+                  if (isPublic)
+                    TextField(controller: username, decoration: const InputDecoration(prefixText: 't.me/', labelText: 'Ссылка канала')),
+                ],
+                if (kind == ChatKind.group) ...[
+                  const SizedBox(height: 10),
+                  const Text('Добавить участников', style: TextStyle(fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: search,
+                    decoration: const InputDecoration(prefixIcon: Icon(Icons.search_rounded), hintText: 'Найти пользователя по имени или @нику'),
+                    onChanged: (value) async {
+                      if (value.trim().length < 2) {
+                        setDialog(() => results = []);
+                        return;
+                      }
+                      setDialog(() => loading = true);
+                      final found = await controller.searchUsers(value.trim());
+                      if (dialogContext.mounted) setDialog(() {
+                        results = found.where((u) => !selected.containsKey(u.id)).toList();
+                        loading = false;
+                      });
+                    },
+                  ),
+                  if (selected.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: selected.values.map((u) => InputChip(
+                          avatar: UserAvatar(user: u, size: 24),
+                          label: Text(u.name),
+                          onDeleted: () => setDialog(() => selected.remove(u.id)),
+                        )).toList(),
+                      ),
+                    ),
+                  if (loading) const LinearProgressIndicator(),
+                  Expanded(
+                    child: ListView(
+                      children: results.map((u) => ListTile(
+                        dense: true,
+                        leading: UserAvatar(user: u, size: 36),
+                        title: mobile_ui.NameLine(name: u.name, verified: u.verified, style: const TextStyle(fontSize: 14)),
+                        subtitle: Text('@${u.username}'),
+                        trailing: IconButton(
+                          tooltip: 'Добавить',
+                          icon: const Icon(Icons.add_circle_outline_rounded, color: Color(0xFF3390EC)),
+                          onPressed: () => setDialog(() {
+                            selected[u.id] = u;
+                            results.removeWhere((x) => x.id == u.id);
+                          }),
+                        ),
+                      )).toList(),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: creating ? null : () => Navigator.pop(ctx), child: const Text('Отмена')),
+            FilledButton(
+              onPressed: creating || title.text.trim().isEmpty ? null : () async {
+                setDialog(() => creating = true);
+                try {
+                  await controller.createChat(
+                    kind: kind,
+                    title: title.text.trim(),
+                    description: description.text.trim(),
+                    members: selected.keys.toList(),
+                    isPublic: kind == ChatKind.channel && isPublic,
+                    publicUsername: kind == ChatKind.channel && isPublic ? username.text.trim() : null,
+                  );
+                  if (dialogContext.mounted) Navigator.pop(dialogContext);
+                  close();
+                } catch (e) {
+                  if (dialogContext.mounted) {
+                    setDialog(() => creating = false);
+                    ScaffoldMessenger.of(dialogContext).showSnackBar(SnackBar(content: Text('Не удалось создать: $e')));
+                  }
+                }
+              },
+              child: creating ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Text('Создать'),
+            ),
+          ],
+        ),
+      ),
+    );
     title.dispose();
-  }
-}
+    description.dispose();
+    search.dispose();
+    username.dispose();
+  }}
 class MenuRow extends StatelessWidget {
   const MenuRow({super.key, required this.icon, required this.title, required this.onTap});
   final IconData icon; final String title; final VoidCallback onTap;
