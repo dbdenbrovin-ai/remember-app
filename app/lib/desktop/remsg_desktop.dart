@@ -270,7 +270,7 @@ class _DesktopMessengerState extends State<DesktopMessenger> {
     ]))),
     Expanded(child: Navigator(
       key: chatNavigator,
-      onGenerateInitialRoutes: (_, __) => [MaterialPageRoute<void>(builder: (_) => const EmptyPane())],
+      onGenerateInitialRoutes: (_, _) => [MaterialPageRoute<void>(builder: (_) => const EmptyPane())],
     )),
     ]),
     if (menu) Positioned.fill(child: GestureDetector(
