@@ -6,6 +6,10 @@ import '../messenger/backend.dart';
 import '../messenger/controller.dart';
 import '../messenger/models.dart';
 import '../messenger/settings.dart';
+import '../messenger/messenger.dart' show MsThemed, msRoute;
+import '../messenger/ui/common.dart' show MsScope, MsAvatar, NameLine;
+import '../messenger/ui/chat_screen.dart' show ChatScreen;
+import '../messenger/ui/settings_screens.dart' show SettingsTab;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -27,6 +31,9 @@ class REMsgDesktop extends StatelessWidget {
       scaffoldBackgroundColor: const Color(0xFF0E1621),
       colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF3390EC), brightness: Brightness.dark, surface: const Color(0xFF17212B)),
       dividerColor: const Color(0xFF243342),
+    ),
+    builder: (context, child) => MsThemed(
+      child: MsScope(controller: controller, child: child ?? const SizedBox.shrink()),
     ),
     home: DesktopGate(controller: controller),
   );
@@ -140,29 +147,25 @@ class DesktopMessenger extends StatefulWidget {
 class _DesktopMessengerState extends State<DesktopMessenger> {
   String? selected;
   String filter = 'Все чаты', query = '';
-  final search = TextEditingController(), composer = TextEditingController(), scroll = ScrollController();
-  bool menu = false, sending = false;
+  final search = TextEditingController();
+  final chatNavigator = GlobalKey<NavigatorState>();
+  bool menu = false;
   List<MsChat> get chats => widget.controller.sortedChats.where((c) {
     final t = widget.controller.titleOf(c).toLowerCase();
     final matches = query.isEmpty || t.contains(query.toLowerCase()) || c.lastPreview.toLowerCase().contains(query.toLowerCase());
     final kind = filter == 'Группы' ? c.kind == ChatKind.group : filter == 'Каналы' ? c.kind == ChatKind.channel : filter == 'Личные' ? c.kind == ChatKind.direct : filter == 'Избранное' ? c.isSaved : true;
     return matches && kind;
   }).toList();
-  Future<void> select(MsChat c) async {
+  void select(MsChat c) {
     setState(() { selected = c.id; menu = false; });
-    await widget.controller.openChat(c.id);
-    if (mounted) setState(() {});
-    WidgetsBinding.instance.addPostFrameCallback((_) => bottom());
+    chatNavigator.currentState?.pushAndRemoveUntil(
+      MaterialPageRoute<void>(builder: (_) => ChatScreen(chatId: c.id)),
+      (route) => route.isFirst,
+    );
   }
-  void bottom() { if (scroll.hasClients) scroll.jumpTo(scroll.position.maxScrollExtent); }
-  Future<void> send() async {
-    final id = selected, text = composer.text.trim();
-    if (id == null || text.isEmpty || sending) return;
-    composer.clear(); setState(() => sending = true);
-    try { await widget.controller.send(id, text); } finally { if (mounted) setState(() => sending = false); bottom(); }
-  }
-  @override void dispose() { search.dispose(); composer.dispose(); scroll.dispose(); if (selected != null) widget.controller.closeChat(selected!); super.dispose(); }
-  @override Widget build(BuildContext context) => Scaffold(body: Row(children: [
+  @override void dispose() { search.dispose(); super.dispose(); }
+  @override Widget build(BuildContext context) => Scaffold(body: Stack(children: [
+    Row(children: [
     Container(width: 64, color: const Color(0xFF17212B), child: Column(children: [
       const SizedBox(height: 10), IconButton(onPressed: () => setState(() => menu = !menu), icon: const Icon(Icons.menu_rounded, color: Color(0xFF8FA3B8))),
       const SizedBox(height: 12),
@@ -192,8 +195,33 @@ class _DesktopMessengerState extends State<DesktopMessenger> {
         },
       )),
     ]))),
-    Expanded(child: selected == null ? const EmptyPane() : ConversationPane(key: ValueKey(selected), controller: widget.controller, chat: widget.controller.chats[selected!], scroll: scroll, composer: composer, sending: sending, onSend: send, onProfile: profile)),
-    if (menu) SideMenu(controller: widget.controller, close: () => setState(() => menu = false), profile: profile, newChat: newChat),
+    Expanded(child: Navigator(
+      key: chatNavigator,
+      onGenerateInitialRoutes: (_, __) => [MaterialPageRoute<void>(builder: (_) => const EmptyPane())],
+    )),
+    ]),
+    if (menu) Positioned.fill(child: GestureDetector(
+      onTap: () => setState(() => menu = false),
+      child: ColoredBox(color: Colors.black.withValues(alpha: .42)),
+    )),
+    AnimatedPositioned(
+      duration: const Duration(milliseconds: 260),
+      curve: Curves.easeOutCubic,
+      left: menu ? 0 : -300,
+      top: 0,
+      bottom: 0,
+      width: 280,
+      child: SideMenu(
+        controller: widget.controller,
+        close: () => setState(() => menu = false),
+        profile: profile,
+        newChat: newChat,
+        settings: () {
+          setState(() => menu = false);
+          Navigator.of(context).push(msRoute(const SettingsTab()));
+        },
+      ),
+    ),
   ]));
   Future<void> profile() async {
     final u = widget.controller.me; if (u == null) return;
@@ -285,8 +313,8 @@ class EmptyPane extends StatelessWidget {
 }
 
 class SideMenu extends StatelessWidget {
-  const SideMenu({super.key, required this.controller, required this.close, required this.profile, required this.newChat});
-  final MsController controller; final VoidCallback close, profile, newChat;
+  const SideMenu({super.key, required this.controller, required this.close, required this.profile, required this.newChat, required this.settings});
+  final MsController controller; final VoidCallback close, profile, newChat, settings;
   @override Widget build(BuildContext context) => Container(width: 280, color: const Color(0xFF17212B), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
     Container(height: 150, padding: const EdgeInsets.all(20), decoration: const BoxDecoration(gradient: LinearGradient(colors: [Color(0xFF225B91), Color(0xFF9B5B62)])), child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.end, children: [
       UserAvatar(user: controller.me, size: 52), const SizedBox(height: 10), Text(controller.me?.name ?? 'REMsg', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17)), Text('@${controller.me?.username ?? ''}', style: const TextStyle(color: Color(0xFFD8E5F0), fontSize: 12)),
@@ -296,7 +324,7 @@ class SideMenu extends StatelessWidget {
     MenuRow(icon: Icons.person_add_alt_1_outlined, title: 'Новый чат', onTap: newChat),
     MenuRow(icon: Icons.group_add_outlined, title: 'Новая группа', onTap: () => createChat(context, ChatKind.group)),
     MenuRow(icon: Icons.campaign_outlined, title: 'Новый канал', onTap: () => createChat(context, ChatKind.channel)),
-    MenuRow(icon: Icons.settings_outlined, title: 'Настройки', onTap: () => showDialog<void>(context: context, builder: (_) => const AlertDialog(title: Text('Настройки REMsg'), content: Text('Настройки оформления и уведомлений будут расширены в следующих сборках.'),))),
+    MenuRow(icon: Icons.settings_outlined, title: 'Настройки', onTap: settings),
     const Spacer(), const Padding(padding: EdgeInsets.all(18), child: Text('REMsg for Windows • Beta', style: TextStyle(color: Color(0xFF71869B), fontSize: 11))),
   ]));
   Future<void> createChat(BuildContext context, ChatKind kind) async {
@@ -323,9 +351,8 @@ class ProfileDialog extends StatelessWidget {
   final MsUser user; final Future<void> Function() signOut;
   @override Widget build(BuildContext context) => AlertDialog(contentPadding: EdgeInsets.zero, content: SizedBox(width: 390, child: Column(mainAxisSize: MainAxisSize.min, children: [
     Container(width: double.infinity, padding: const EdgeInsets.all(24), decoration: const BoxDecoration(gradient: LinearGradient(colors: [Color(0xFF225B91), Color(0xFF9B5B62)]), borderRadius: BorderRadius.vertical(top: Radius.circular(28))), child: Column(children: [
-      UserAvatar(user: user, size: 86), const SizedBox(height: 12), Text(user.name, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)), Text('@${user.username}', style: const TextStyle(color: Color(0xFFD8E5F0))), if (user.bio.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 10), child: Text(user.bio, textAlign: TextAlign.center)),
+      UserAvatar(user: user, size: 86), const SizedBox(height: 12), NameLine(name: user.name, verified: user.verified, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)), Text('@${user.username}', style: const TextStyle(color: Color(0xFFD8E5F0))), if (user.bio.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 10), child: Text(user.bio, textAlign: TextAlign.center)),
     ])),
-    ListTile(leading: const Icon(Icons.info_outline), title: const Text('Профиль REMsg'), subtitle: Text(user.verified ? 'Подтверждённый аккаунт' : 'Пользователь REMsg')),
     ListTile(leading: const Icon(Icons.logout_rounded), title: const Text('Выйти из аккаунта'), onTap: () async { Navigator.pop(context); await signOut(); }),
   ])));
 }
@@ -335,7 +362,7 @@ class UserAvatar extends StatelessWidget {
   final MsUser? user; final double size;
   @override Widget build(BuildContext context) {
     final u = user;
-    return CircleAvatar(radius: size / 2, backgroundColor: hexColor(u?.avatarColor ?? '#3390EC'), backgroundImage: u?.avatarUrl == null ? null : NetworkImage(u!.avatarUrl!), child: u?.avatarUrl == null ? Text(u?.initials ?? 'R', style: TextStyle(fontWeight: FontWeight.w800, fontSize: size * .32)) : null);
+    return MsAvatar.user(u, size: size, showFrame: true, showOnline: true);
   }
 }
 class ChatAvatar extends StatelessWidget {
