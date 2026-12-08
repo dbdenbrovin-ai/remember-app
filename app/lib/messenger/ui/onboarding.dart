@@ -7,7 +7,6 @@ import '../../theme.dart' show hexColor;
 import '../backend.dart';
 import '../settings.dart';
 import '../theme.dart';
-import '../messenger.dart' show leaveMessenger;
 import 'common.dart';
 import 'media.dart';
 
@@ -23,6 +22,8 @@ class _OnboardingScreenState extends State<OnboardingScreen> with TickerProvider
   bool _accepted = false;
   bool _busy = false;
   final _name = TextEditingController();
+  final _username = TextEditingController();
+  bool _choiceInitialized = false;
   final _bio = TextEditingController();
   String? _avatarUrl;
   String _color = '#3390EC';
@@ -34,11 +35,24 @@ class _OnboardingScreenState extends State<OnboardingScreen> with TickerProvider
   void dispose() {
     _float.dispose();
     _name.dispose();
+    _username.dispose();
     _bio.dispose();
     super.dispose();
   }
 
   RememberBasics? get _r => context.msRead.remember;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_choiceInitialized) {
+      final r = context.msRead.remember;
+      _fromRemember = r != null;
+      _name.text = r?.displayName ?? '';
+      _username.text = r?.nickname ?? Supabase.instance.client.auth.currentUser?.userMetadata?['nickname']?.toString() ?? '';
+      _choiceInitialized = true;
+    }
+  }
 
   Future<void> _finish() async {
     if (!_accepted) {
@@ -52,6 +66,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> with TickerProvider
       await ms.completeOnboarding(
         fromRemember: _fromRemember,
         name: _name.text,
+        username: _username.text.trim(),
         avatarUrl: _avatarUrl,
         avatarColor: _color,
         bio: _bio.text.trim(),
@@ -103,15 +118,15 @@ class _OnboardingScreenState extends State<OnboardingScreen> with TickerProvider
   Widget _choose(MsPalette p) {
     final r = _r;
     return ListView(key: const ValueKey('choose'), padding: const EdgeInsets.fromLTRB(20, 8, 20, 24), children: [
-      Align(alignment: Alignment.centerLeft, child: IconButton(tooltip: tr('Назад в Remember!', 'Back to Remember!'), onPressed: () => leaveMessenger(context), icon: Icon(Icons.close_rounded, color: p.muted))),
+      const SizedBox(height: 8),
       SizedBox(height: 170, child: AnimatedBuilder(animation: _float, builder: (context, _) => CustomPaint(painter: _HeroPainter(_float.value, p.accent, p.dark), child: const SizedBox.expand()))),
       const SizedBox(height: 10),
       Text(tr('Давайте настроим всё для вас', "Let's set everything up for you"), textAlign: TextAlign.center, style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900, color: p.ink, height: 1.15)),
       const SizedBox(height: 10),
-      Text(tr('REMsg — мессенджер внутри Remember!. Выберите, каким будет ваш профиль в чатах.', 'REMsg is the messenger inside Remember!. Choose how your chat profile should look.'),
+      Text(tr('Создайте профиль мессенджера или перенесите данные существующего аккаунта Remember!.', 'Create a messenger profile or import details from your existing Remember! account.'),
           textAlign: TextAlign.center, style: TextStyle(fontSize: 15.5, color: p.muted, height: 1.35)),
       const SizedBox(height: 22),
-      _OptionCard(
+      if (r != null) _OptionCard(
         selected: _fromRemember,
         onTap: () => setState(() => _fromRemember = true),
         leading: MsAvatar(name: r?.displayName ?? '?', url: r?.avatarUrl, color: r?.avatarColor ?? '#5B6CF0', size: 52),
@@ -133,7 +148,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> with TickerProvider
         subtitle: tr('Отдельные имя, фото, описание и цвет — только для мессенджера', 'Separate name, photo, bio and color — just for the messenger'),
       ),
       const SizedBox(height: 16),
-      Container(
+      if (r != null) Container(
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(color: p.card, borderRadius: BorderRadius.circular(14)),
         child: Row(children: [
@@ -198,12 +213,14 @@ class _OnboardingScreenState extends State<OnboardingScreen> with TickerProvider
             ),
             const SizedBox(height: 10),
             NameLine(name: _name.text.isEmpty ? tr('Ваше имя', 'Your name') : _name.text, verified: r?.verified == true, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: Colors.white)),
-            Text('@${r?.nickname ?? ''}', style: TextStyle(color: Colors.white.withValues(alpha: .8))),
+            Text('@${_username.text}', style: TextStyle(color: Colors.white.withValues(alpha: .8))),
           ]),
         ),
       ),
       const SizedBox(height: 18),
       TextField(controller: _name, maxLength: 64, onChanged: (_) => setState(() {}), decoration: InputDecoration(labelText: tr('Имя в мессенджере', 'Display name'), counterText: '')),
+      const SizedBox(height: 12),
+      TextField(controller: _username, autocorrect: false, decoration: InputDecoration(labelText: tr('Уникальный ник', 'Unique username'), prefixText: '@', helperText: tr('3–24 символа: латиница, цифры, точка или подчёркивание', '3–24 characters: letters, digits, dot or underscore'))),
       const SizedBox(height: 12),
       TextField(controller: _bio, maxLength: 300, maxLines: 3, minLines: 1, decoration: InputDecoration(labelText: tr('О себе', 'Bio'), hintText: tr('Пара слов о вас', 'A few words about you'))),
       const SizedBox(height: 6),
