@@ -171,8 +171,7 @@ class _DesktopLoginState extends State<DesktopLogin> {
                   const SizedBox(height: 26),
                   const Text('REMsg', style: TextStyle(fontSize: 42, fontWeight: FontWeight.w900, letterSpacing: -.8)),
                   const SizedBox(height: 10),
-                  const Text('Ваши разговоры.
-Ваши сообщества. В одном месте.',
+                  const Text('Ваши разговоры.\\nВаши сообщества. В одном месте.',
                     style: TextStyle(fontSize: 19, height: 1.4, color: Color(0xFFD8E7F5), fontWeight: FontWeight.w600)),
                   const SizedBox(height: 32),
                   const _LoginFeature(icon: Icons.translate_rounded, text: 'Автоматический перевод'),
