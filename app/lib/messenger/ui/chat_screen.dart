@@ -809,7 +809,10 @@ class _MessageBubbleState extends State<MessageBubble> {
 
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
-      onLongPress: widget.isRootPreview ? null : () => _actions(context),
+      onLongPress: widget.isRootPreview || Theme.of(context).platform == TargetPlatform.windows ? null : () => _actions(context),
+      onSecondaryTapDown: widget.isRootPreview || Theme.of(context).platform != TargetPlatform.windows
+          ? null
+          : (details) => _actions(context, globalPosition: details.globalPosition),
       onDoubleTap: m.isDeleted || widget.isRootPreview ? null : () => ms.toggleReaction(m, '❤️'),
       onHorizontalDragUpdate: m.isDeleted || widget.isRootPreview ? null : (d) => setState(() => _dx = (_dx + d.delta.dx).clamp(-70, 0)),
       onHorizontalDragEnd: (_) {
@@ -841,14 +844,32 @@ class _MessageBubbleState extends State<MessageBubble> {
     );
   }
 
-  Future<void> _actions(BuildContext context) async {
+  Future<void> _actions(BuildContext context, {Offset? globalPosition}) async {
     final ms = context.msRead;
     final m = widget.message;
     final p = context.pal;
     final mine = m.senderId == ms.uid;
     final canDelete = mine || widget.chat.role.canManage;
     HapticFeedback.mediumImpact();
-    final choice = await showModalBottomSheet<String>(
+    final isDesktop = Theme.of(context).platform == TargetPlatform.windows && globalPosition != null;
+    final choice = isDesktop
+        ? await showMenu<String>(
+            context: context,
+            position: RelativeRect.fromLTRB(
+              globalPosition.dx,
+              globalPosition.dy,
+              MediaQuery.sizeOf(context).width - globalPosition.dx,
+              MediaQuery.sizeOf(context).height - globalPosition.dy,
+            ),
+            items: [
+              if (!m.isDeleted) const PopupMenuItem(value: 'reply', child: _MenuRow(Icons.reply_rounded, 'Ответить')),
+              if (!m.isDeleted && m.body.isNotEmpty) const PopupMenuItem(value: 'copy', child: _MenuRow(Icons.copy_rounded, 'Копировать')),
+              if (!m.isDeleted && mine && m.kind == 'text' && m.state != SendState.pending) const PopupMenuItem(value: 'edit', child: _MenuRow(Icons.edit_outlined, 'Изменить')),
+              if (m.state == SendState.failed) const PopupMenuItem(value: 'retry', child: _MenuRow(Icons.refresh_rounded, 'Отправить снова')),
+              if (canDelete && !m.isDeleted) PopupMenuItem(value: 'delete', child: _MenuRow(Icons.delete_outline_rounded, tr('Удалить', 'Delete'))),
+            ],
+          )
+        : await showModalBottomSheet<String>(
       context: context,
       backgroundColor: Colors.transparent,
       elevation: 0,

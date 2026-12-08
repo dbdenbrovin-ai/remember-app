@@ -149,7 +149,7 @@ class SettingsTab extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.all(16),
               child: Text(
-                'REMsg 2.0 beta · Remember!',
+                (Theme.of(context).platform == TargetPlatform.windows ? 'REMsg for Windows • Beta' : 'REMsg 2.0 beta · Remember!'),
                 textAlign: TextAlign.center,
                 style: TextStyle(color: p.muted, fontSize: 13),
               ),

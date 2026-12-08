@@ -192,16 +192,29 @@ class MsController extends ChangeNotifier with WidgetsBindingObserver {
 
   // ------------------------------------------------------------------ onboarding / profile
   /// Первый запуск: импорт из Remember! (аватар + имя) или уникальный профиль.
-  Future<void> completeOnboarding({required bool fromRemember, String? name, String? avatarUrl, String avatarColor = '#3390EC', String bio = '', String accent = '#3390EC'}) async {
+  Future<void> completeOnboarding({
+    required bool fromRemember,
+    String? name,
+    String? username,
+    String? avatarUrl,
+    String avatarColor = '#3390EC',
+    String bio = '',
+    String accent = '#3390EC',
+  }) async {
     final r = remember ?? await backend.rememberProfile();
-    if (r == null) throw BackendError('not_authenticated');
+    final id = backend.uid;
+    if (id == null) throw BackendError('not_authenticated');
+    if (fromRemember && r == null) throw BackendError('remember_profile_not_found');
+    final nick = (fromRemember ? r!.nickname : username)?.trim() ?? '';
+    if (nick.length < 3) throw BackendError('username_required');
+    final display = fromRemember ? r!.displayName : (name?.trim().isNotEmpty == true ? name!.trim() : nick);
     final profile = MsUser(
-      id: r.id,
-      username: r.nickname, // ник из регистрации Remember! — не меняется в мессенджере
-      name: fromRemember ? r.displayName : (name?.trim().isNotEmpty == true ? name!.trim() : r.displayName),
-      verified: r.verified,
-      avatarUrl: fromRemember ? r.avatarUrl : avatarUrl,
-      avatarColor: fromRemember ? r.avatarColor : avatarColor,
+      id: id,
+      username: nick,
+      name: display,
+      verified: fromRemember ? r!.verified : false,
+      avatarUrl: fromRemember ? r!.avatarUrl : avatarUrl,
+      avatarColor: fromRemember ? r!.avatarColor : avatarColor,
       bio: bio,
       accent: accent,
       source: fromRemember ? 'remember' : 'custom',

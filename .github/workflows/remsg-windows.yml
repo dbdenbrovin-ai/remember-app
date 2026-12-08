@@ -1,0 +1,48 @@
+name: REMsg Windows desktop
+
+on:
+  push:
+    branches:
+      - feature/remsg-windows-desktop
+    paths:
+      - "app/**"
+      - ".github/workflows/remsg-windows.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Generate Windows runner
+        run: flutter create --platforms=windows --project-name remsg .
+      - name: Resolve packages
+        run: flutter pub get
+      - name: Analyze desktop entry point
+        run: flutter analyze lib/main_desktop.dart lib/desktop/remsg_desktop.dart
+      - name: Build REMsg for Windows
+        run: flutter build windows --release --target lib/main_desktop.dart
+      - name: Package application
+        shell: pwsh
+        run: |
+          $release = "build/windows/x64/runner/Release"
+          if (!(Test-Path "$release/remsg.exe")) { throw "remsg.exe was not produced" }
+          Compress-Archive -Path "$release/*" -DestinationPath "../REMsg-Windows-x64.zip" -Force
+      - name: Upload REMsg Windows build
+        uses: actions/upload-artifact@v4
+        with:
+          name: REMsg-Windows-x64
+          path: REMsg-Windows-x64.zip
+          retention-days: 30

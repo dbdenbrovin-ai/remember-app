@@ -141,6 +141,10 @@ class SupabaseBackend implements MsBackend {
   Future<RememberBasics?> rememberProfile() => _guard(() async {
         final id = uid;
         if (id == null) return null;
+        // Accounts created directly in REMsg have a base directory row in
+        // profiles for compatibility, but must not be treated as Remember imports.
+        final origin = sb.auth.currentUser?.userMetadata?['app_origin']?.toString();
+        if (origin == 'remsg') return null;
         final r = await sb.from('profiles').select('id,nickname,display_name,avatar_url,avatar_color,verified').eq('id', id).maybeSingle();
         if (r == null) return null;
         return RememberBasics(
