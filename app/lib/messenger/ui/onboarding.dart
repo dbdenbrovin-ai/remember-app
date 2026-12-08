@@ -132,7 +132,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> with TickerProvider
         onTap: () => setState(() => _fromRemember = true),
         leading: MsAvatar(name: r.displayName, url: r.avatarUrl, color: r.avatarColor, size: 52),
         title: tr('Загрузить из Remember!', 'Import from Remember!'),
-        subtitle: tr('Перенесём аватарку и имя: ${r.displayName}', 'We will copy your photo and name: ${r?.displayName ?? ''}'),
+        subtitle: tr('Перенесём аватарку и имя: ${r.displayName}', 'We will copy your photo and name: ${r.displayName}'),
         badge: r.verified,
       ),
       const SizedBox(height: 12),
