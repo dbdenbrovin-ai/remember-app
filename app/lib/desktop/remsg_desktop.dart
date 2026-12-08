@@ -237,15 +237,95 @@ class _LoginFeature extends StatelessWidget {
   );
 }
 
-class DesktopOnboarding extends StatelessWidget {
+class DesktopOnboarding extends StatefulWidget {
   const DesktopOnboarding({super.key, required this.controller});
   final MsController controller;
-  @override Widget build(BuildContext context) => StatusPage(
-    title: 'Добро пожаловать в REMsg',
-    text: controller.remember == null ? 'Профиль этого аккаунта не найден. Сначала войдите в мобильное приложение Remember! и создайте профиль.' : 'Использовать имя и аватар существующего профиля?',
-    icon: Icons.waving_hand_rounded,
-    action: controller.remember == null ? null : FilledButton(onPressed: () => controller.completeOnboarding(fromRemember: true), child: const Text('Продолжить с моим профилем')),
-  );
+  @override State<DesktopOnboarding> createState() => _DesktopOnboardingState();
+}
+class _DesktopOnboardingState extends State<DesktopOnboarding> {
+  late final TextEditingController name;
+  late final TextEditingController nick;
+  bool busy = false;
+  String? error;
+
+  @override void initState() {
+    super.initState();
+    final meta = Supabase.instance.client.auth.currentUser?.userMetadata ?? const <String, dynamic>{};
+    name = TextEditingController(text: meta['display_name']?.toString() ?? '');
+    nick = TextEditingController(text: meta['nickname']?.toString() ?? '');
+  }
+  @override void dispose() { name.dispose(); nick.dispose(); super.dispose(); }
+
+  Future<void> createOwn() async {
+    if (busy) return;
+    setState(() { busy = true; error = null; });
+    try {
+      await widget.controller.completeOnboarding(
+        fromRemember: false,
+        name: name.text.trim(),
+        username: nick.text.trim().replaceFirst(RegExp(r'^@'), ''),
+      );
+    } catch (e) {
+      if (mounted) setState(() => error = e.toString());
+    } finally { if (mounted) setState(() => busy = false); }
+  }
+
+  Future<void> importRemember() async {
+    if (busy) return;
+    setState(() { busy = true; error = null; });
+    try { await widget.controller.completeOnboarding(fromRemember: true); }
+    catch (e) { if (mounted) setState(() => error = e.toString()); }
+    finally { if (mounted) setState(() => busy = false); }
+  }
+
+  @override Widget build(BuildContext context) {
+    final existing = widget.controller.remember;
+    return Scaffold(
+      body: Center(child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 520),
+        child: Card(
+          color: const Color(0xFF17212B),
+          child: Padding(padding: const EdgeInsets.all(32), child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Icon(Icons.send_rounded, size: 46, color: Color(0xFF7C5CFF)),
+              const SizedBox(height: 18),
+              Text(existing == null ? 'Настроим ваш профиль REMsg' : 'Добро пожаловать в REMsg',
+                textAlign: TextAlign.center, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 10),
+              Text(existing == null
+                ? 'Это отдельный профиль мессенджера. Он не создаёт профиль Remember!.'
+                : 'Мы нашли профиль Remember! с этой учётной записью. Можно перенести имя и аватар или создать отдельный профиль REMsg.',
+                textAlign: TextAlign.center, style: const TextStyle(color: Color(0xFF8FA3B8), height: 1.45)),
+              if (existing != null) ...[
+                const SizedBox(height: 22),
+                OutlinedButton.icon(
+                  onPressed: busy ? null : importRemember,
+                  icon: const Icon(Icons.person_add_alt_1_rounded),
+                  label: const Text('Перенести профиль из Remember!'),
+                ),
+                const SizedBox(height: 18),
+                const Divider(),
+                const SizedBox(height: 12),
+                const Text('Или создать профиль REMsg отдельно', style: TextStyle(fontWeight: FontWeight.w700)),
+              ],
+              const SizedBox(height: 14),
+              TextField(controller: name, decoration: const InputDecoration(labelText: 'Имя в REMsg', prefixIcon: Icon(Icons.person_outline))),
+              const SizedBox(height: 12),
+              TextField(controller: nick, decoration: const InputDecoration(labelText: '@ник (латиница)', prefixIcon: Icon(Icons.alternate_email))),
+              if (error != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(error!, style: const TextStyle(color: Color(0xFFFF7777)))),
+              const SizedBox(height: 20),
+              SizedBox(height: 46, child: FilledButton(
+                onPressed: busy ? null : createOwn,
+                child: busy ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)) : const Text('Продолжить в REMsg'),
+              )),
+            ],
+          )),
+        ),
+      )),
+    );
+  }
 }
 
 class StatusPage extends StatelessWidget {
