@@ -99,18 +99,52 @@ class DesktopLogin extends StatefulWidget {
 }
 class _DesktopLoginState extends State<DesktopLogin> {
   final email = TextEditingController(), password = TextEditingController();
-  bool busy = false, hide = true;
-  String? error;
-  Future<void> login() async {
+  final displayName = TextEditingController(), username = TextEditingController();
+  bool busy = false, hide = true, registering = false;
+  String? error, notice;
+
+  Future<void> submit() async {
     if (busy) return;
-    setState(() { busy = true; error = null; });
+    setState(() { busy = true; error = null; notice = null; });
+    final sb = Supabase.instance.client;
     try {
-      await Supabase.instance.client.auth.signInWithPassword(email: email.text.trim(), password: password.text);
-    } on AuthException catch (e) { setState(() => error = e.message); }
-    catch (_) { setState(() => error = 'Не удалось связаться с сервером.'); }
-    finally { if (mounted) setState(() => busy = false); }
+      if (registering) {
+        final mail = email.text.trim().toLowerCase();
+        final nick = username.text.trim().replaceFirst(RegExp(r'^@'), '');
+        if (displayName.text.trim().isEmpty) throw const AuthException('Укажите имя');
+        if (!RegExp(r'^[A-Za-z0-9_.]{3,24}$').hasMatch(nick)) {
+          throw const AuthException('Ник должен содержать 3–24 символа: латинские буквы, цифры, точку или подчёркивание');
+        }
+        if (password.text.length < 8) throw const AuthException('Пароль должен содержать не менее 8 символов');
+        final response = await sb.auth.signUp(
+          email: mail,
+          password: password.text,
+          data: {
+            'app_origin': 'remsg',
+            'nickname': nick,
+            'display_name': displayName.text.trim(),
+            'avatar_color': '#3390EC',
+          },
+        );
+        if (response.session == null) {
+          setState(() => notice = 'Проверьте почту и подтвердите регистрацию. После подтверждения войдите в REMsg.');
+        }
+      } else {
+        await sb.auth.signInWithPassword(email: email.text.trim(), password: password.text);
+      }
+    } on AuthException catch (e) {
+      setState(() => error = e.message);
+    } catch (e) {
+      setState(() => error = 'Не удалось выполнить операцию: $e');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
   }
-  @override void dispose() { email.dispose(); password.dispose(); super.dispose(); }
+
+  @override void dispose() {
+    email.dispose(); password.dispose(); displayName.dispose(); username.dispose(); super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     body: Stack(children: [
@@ -123,7 +157,7 @@ class _DesktopLoginState extends State<DesktopLogin> {
       Center(child: LayoutBuilder(builder: (context, constraints) {
         final wide = constraints.maxWidth > 900;
         return ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: wide ? 920 : 460),
+          constraints: BoxConstraints(maxWidth: wide ? 920 : 480),
           child: Card(color: const Color(0xFF17212B), clipBehavior: Clip.antiAlias,
             child: wide ? IntrinsicHeight(child: Row(children: [
               Expanded(flex: 5, child: Container(padding: const EdgeInsets.all(42),
@@ -131,11 +165,12 @@ class _DesktopLoginState extends State<DesktopLogin> {
                   colors: [Color(0xFF1D4D78), Color(0xFF17212B)])),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.center, children: [
                   Container(width: 66, height: 66, decoration: BoxDecoration(color: const Color(0xFF3390EC), borderRadius: BorderRadius.circular(20)),
-                    child: const Icon(Icons.forum_rounded, size: 36, color: Colors.white)),
+                    child: const Icon(Icons.send_rounded, size: 36, color: Colors.white)),
                   const SizedBox(height: 26),
                   const Text('REMsg', style: TextStyle(fontSize: 42, fontWeight: FontWeight.w900, letterSpacing: -.8)),
                   const SizedBox(height: 10),
-                  const Text('Your conversations.\nYour communities. One place.',
+                  const Text('Ваши разговоры.
+Ваши сообщества. В одном месте.',
                     style: TextStyle(fontSize: 19, height: 1.4, color: Color(0xFFD8E7F5), fontWeight: FontWeight.w600)),
                   const SizedBox(height: 32),
                   const _LoginFeature(icon: Icons.translate_rounded, text: 'Автоматический перевод'),
@@ -143,36 +178,48 @@ class _DesktopLoginState extends State<DesktopLogin> {
                   const _LoginFeature(icon: Icons.devices_rounded, text: 'Один аккаунт на всех устройствах'),
                 ]))),
               Container(width: 1, color: const Color(0xFF263747)),
-              Expanded(flex: 4, child: Padding(padding: const EdgeInsets.all(38), child: _loginForm())),
-            ])) : Padding(padding: const EdgeInsets.all(30), child: _loginForm()),
+              Expanded(flex: 4, child: Padding(padding: const EdgeInsets.all(38), child: _authForm())),
+            ])) : Padding(padding: const EdgeInsets.all(30), child: _authForm()),
           ),
         );
       })),
     ]),
   );
 
-  Widget _loginForm() => Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-    const Text('Вход в REMsg', style: TextStyle(fontSize: 25, fontWeight: FontWeight.w800)),
+  Widget _authForm() => Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    Text(registering ? 'Создать аккаунт REMsg' : 'Вход в REMsg', style: const TextStyle(fontSize: 25, fontWeight: FontWeight.w800)),
     const SizedBox(height: 7),
-    const Text('Используйте аккаунт мобильного REMsg', style: TextStyle(color: Color(0xFF8FA3B8), fontSize: 13)),
-    const SizedBox(height: 28),
-    TextField(controller: email, keyboardType: TextInputType.emailAddress,
-      decoration: const InputDecoration(prefixIcon: Icon(Icons.alternate_email), hintText: 'Email')),
+    Text(registering ? 'Самостоятельный аккаунт мессенджера' : 'Войдите в REMsg или используйте аккаунт Remember!',
+      style: const TextStyle(color: Color(0xFF8FA3B8), fontSize: 13)),
+    if (registering) ...[
+      const SizedBox(height: 20),
+      TextField(controller: displayName, textCapitalization: TextCapitalization.words,
+        decoration: const InputDecoration(prefixIcon: Icon(Icons.person_outline), hintText: 'Ваше имя')),
+      const SizedBox(height: 12),
+      TextField(controller: username, decoration: const InputDecoration(prefixIcon: Icon(Icons.alternate_email), hintText: 'Уникальный ник')),
+    ],
     const SizedBox(height: 14),
-    TextField(controller: password, obscureText: hide, onSubmitted: (_) => login(),
+    TextField(controller: email, keyboardType: TextInputType.emailAddress,
+      decoration: const InputDecoration(prefixIcon: Icon(Icons.mail_outline), hintText: 'Электронная почта')),
+    const SizedBox(height: 14),
+    TextField(controller: password, obscureText: hide, onSubmitted: (_) => submit(),
       decoration: InputDecoration(prefixIcon: const Icon(Icons.lock_outline), hintText: 'Пароль',
         suffixIcon: IconButton(onPressed: () => setState(() => hide = !hide),
           icon: Icon(hide ? Icons.visibility_outlined : Icons.visibility_off_outlined)))),
     if (error != null) Padding(padding: const EdgeInsets.only(top: 12),
       child: Text(error!, style: const TextStyle(color: Color(0xFFFF7777)))),
+    if (notice != null) Padding(padding: const EdgeInsets.only(top: 12),
+      child: Text(notice!, style: const TextStyle(color: Color(0xFF79C99A)))),
     const SizedBox(height: 22),
-    SizedBox(height: 48, child: FilledButton(onPressed: busy ? null : login,
-      child: busy ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)) : const Text('Войти'))),
-    const SizedBox(height: 18),
-    const Text('Защищённое подключение к вашему аккаунту REMsg.', textAlign: TextAlign.center,
-      style: TextStyle(fontSize: 11, color: Color(0xFF71869B))),
+    SizedBox(height: 48, child: FilledButton(onPressed: busy ? null : submit,
+      child: busy ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)) : Text(registering ? 'Зарегистрироваться' : 'Войти'))),
+    const SizedBox(height: 10),
+    TextButton(onPressed: busy ? null : () => setState(() { registering = !registering; error = null; notice = null; }),
+      child: Text(registering ? 'Уже есть аккаунт? Войти' : 'Создать новый аккаунт')),
+    const SizedBox(height: 8),
+    const Text('Аккаунт Remember! можно использовать для входа — профиль и аватар будут предложены к переносу.',
+      textAlign: TextAlign.center, style: TextStyle(fontSize: 11, color: Color(0xFF71869B))),
   ]);
-
 }
 
 class _LoginFeature extends StatelessWidget {
