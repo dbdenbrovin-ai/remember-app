@@ -130,10 +130,10 @@ class _OnboardingScreenState extends State<OnboardingScreen> with TickerProvider
       if (r != null) _OptionCard(
         selected: _fromRemember,
         onTap: () => setState(() => _fromRemember = true),
-        leading: MsAvatar(name: r?.displayName ?? '?', url: r?.avatarUrl, color: r?.avatarColor ?? '#5B6CF0', size: 52),
+        leading: MsAvatar(name: r.displayName, url: r.avatarUrl, color: r.avatarColor, size: 52),
         title: tr('Загрузить из Remember!', 'Import from Remember!'),
-        subtitle: tr('Перенесём аватарку и имя: ${r?.displayName ?? ''}', 'We will copy your photo and name: ${r?.displayName ?? ''}'),
-        badge: r?.verified == true,
+        subtitle: tr('Перенесём аватарку и имя: ${r.displayName}', 'We will copy your photo and name: ${r?.displayName ?? ''}'),
+        badge: r.verified,
       ),
       const SizedBox(height: 12),
       _OptionCard(
@@ -158,7 +158,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> with TickerProvider
           Expanded(
             child: Text.rich(TextSpan(children: [
               TextSpan(text: tr('Ваш username: ', 'Your username: ')),
-              TextSpan(text: '@${r?.nickname ?? ''}', style: TextStyle(fontWeight: FontWeight.w800, color: p.ink)),
+              TextSpan(text: '@${r.nickname}', style: TextStyle(fontWeight: FontWeight.w800, color: p.ink)),
               TextSpan(text: tr('\nОн задаётся при регистрации в Remember! и не меняется.', '\nIt is set when you register in Remember! and cannot be changed.')),
             ]), style: TextStyle(fontSize: 13.5, color: p.muted, height: 1.35)),
           ),
