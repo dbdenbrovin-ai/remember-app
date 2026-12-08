@@ -21,6 +21,8 @@ class _RemsgAuthScreenState extends State<RemsgAuthScreen> {
         if (name.text.trim().isEmpty) throw Exception('Укажите имя');
         if (!RegExp(r'^[A-Za-z0-9_.]{3,24}$').hasMatch(n)) throw Exception('Ник: 3–24 символа, латиница, цифры, точка или подчёркивание');
         if (password.text.length < 8) throw Exception('Пароль должен содержать минимум 8 символов');
+        final available = await Supabase.instance.client.rpc('nickname_available', params: {'p_nick': n});
+        if (available != true) throw Exception('Ник @$n уже занят — выберите другой');
         final res = await auth.signUp(email: email.text.trim(), password: password.text,
           data: {'app_origin':'remsg','nickname':n,'display_name':name.text.trim(),'avatar_color':'#3390EC'});
         if (res.user?.identities?.isEmpty == true) {
