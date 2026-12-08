@@ -111,11 +111,11 @@ class _DesktopLoginState extends State<DesktopLogin> {
       if (registering) {
         final mail = email.text.trim().toLowerCase();
         final nick = username.text.trim().replaceFirst(RegExp(r'^@'), '');
-        if (displayName.text.trim().isEmpty) throw const AuthException('Укажите имя');
+        if (displayName.text.trim().isEmpty) throw AuthException('Укажите имя');
         if (!RegExp(r'^[A-Za-z0-9_.]{3,24}$').hasMatch(nick)) {
-          throw const AuthException('Ник должен содержать 3–24 символа: латинские буквы, цифры, точку или подчёркивание');
+          throw AuthException('Ник должен содержать 3–24 символа: латинские буквы, цифры, точку или подчёркивание');
         }
-        if (password.text.length < 8) throw const AuthException('Пароль должен содержать не менее 8 символов');
+        if (password.text.length < 8) throw AuthException('Пароль должен содержать не менее 8 символов');
         final response = await sb.auth.signUp(
           email: mail,
           password: password.text,
