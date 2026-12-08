@@ -126,7 +126,9 @@ class _DesktopLoginState extends State<DesktopLogin> {
             'avatar_color': '#3390EC',
           },
         );
-        if (response.session == null) {
+        if (response.user?.identities?.isEmpty == true) {
+          setState(() => notice = 'Эта почта уже зарегистрирована. Переключитесь на «Войти» и используйте прежний пароль — аккаунт и данные Remember! сохранятся.');
+        } else if (response.session == null) {
           setState(() => notice = 'Проверьте почту и подтвердите регистрацию. После подтверждения войдите в REMsg.');
         }
       } else {
