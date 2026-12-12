@@ -224,6 +224,7 @@ class MsChat {
     this.membersCount = 1,
     this.peerId,
     this.peerLastReadAt,
+    this.isVerified = false,
   })  : createdAt = createdAt ?? DateTime.now(),
         lastReadAt = lastReadAt ?? DateTime.now();
 
@@ -250,6 +251,9 @@ class MsChat {
   int membersCount;
   final String? peerId;
   DateTime? peerLastReadAt;
+
+  /// Галочка канала (выдаёт только @mih, хранится в remsg_conversations.is_verified).
+  bool isVerified;
 
   bool get muted => mutedUntil != null && mutedUntil!.isAfter(DateTime.now());
   bool get pinned => pinnedAt != null;
@@ -282,6 +286,7 @@ class MsChat {
         membersCount: (j['members_count'] as num?)?.toInt() ?? 1,
         peerId: j['peer_id']?.toString(),
         peerLastReadAt: parseTs(j['peer_last_read_at']),
+        isVerified: j['is_verified'] == true,
       );
 }
 

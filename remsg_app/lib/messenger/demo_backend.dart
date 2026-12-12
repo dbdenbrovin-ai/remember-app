@@ -79,7 +79,7 @@ class DemoBackend implements MsBackend {
     }
 
     // Канал с постами, реакциями, просмотрами и комментариями
-    final news = MsChat(id: 'news', kind: ChatKind.channel, title: 'REMsg Новости', description: 'Официальный канал REMsg — обновления, советы и закулисье.', avatarColor: '#5B6CF0', ownerId: 'den', isPublic: true, publicUsername: 'remsg_news', role: MemberRole.subscriber, createdAt: _ago(d: 30));
+    final news = MsChat(id: 'news', kind: ChatKind.channel, title: 'REMsg Новости', description: 'Официальный канал REMsg — обновления, советы и закулисье.', avatarColor: '#5B6CF0', ownerId: 'den', isPublic: true, publicUsername: 'remsg_news', role: MemberRole.subscriber, isVerified: true, createdAt: _ago(d: 30));
     chat(news, {'den': MemberRole.owner, 'me': MemberRole.subscriber, 'anya': MemberRole.subscriber, 'dima': MemberRole.subscriber}, [
       ('den', 'Канал создан', 60 * 24 * 30),
       ('den', '🎉 REMsg 1.0 beta уже доступен\n\nОтдельное приложение для Android и iOS: чаты, группы, каналы и быстрый поиск.', 60 * 26),
@@ -191,7 +191,7 @@ class DemoBackend implements MsBackend {
 
   @override
   Future<AccountBasics?> accountProfile() async =>
-      const AccountBasics(id: 'me', nickname: 'mih', displayName: 'Миша', avatarColor: '#5B6CF0', verified: true);
+      AccountBasics(id: 'me', nickname: demoNickname, displayName: 'Миша', avatarColor: '#5B6CF0', verified: true);
 
   @override
   Future<MsUser?> loadMyProfile() async => myProfile;
@@ -215,7 +215,7 @@ class DemoBackend implements MsBackend {
   Future<List<PublicChat>> findPublic(String q) async => [
         for (final c in chats.values)
           if (c.isPublic && c.title.toLowerCase().contains(q.toLowerCase()))
-            PublicChat(id: c.id, kind: c.kind, title: c.title, description: c.description, username: c.publicUsername, avatarColor: c.avatarColor, members: c.membersCount)
+            PublicChat(id: c.id, kind: c.kind, title: c.title, description: c.description, username: c.publicUsername, avatarUrl: c.avatarUrl, avatarColor: c.avatarColor, members: c.membersCount, isVerified: c.isVerified)
       ];
 
   @override
@@ -295,9 +295,9 @@ class DemoBackend implements MsBackend {
   }
 
   @override
-  Future<String> createChat({required ChatKind kind, required String title, String description = '', List<String> members = const [], bool isPublic = false, String? publicUsername, String avatarColor = '#3390EC'}) async {
+  Future<String> createChat({required ChatKind kind, required String title, String description = '', List<String> members = const [], bool isPublic = false, String? publicUsername, String avatarColor = '#3390EC', String? avatarUrl}) async {
     final id = newId();
-    chats[id] = MsChat(id: id, kind: kind, title: title, description: description, ownerId: 'me', role: MemberRole.owner, isPublic: isPublic, publicUsername: publicUsername, avatarColor: avatarColor, membersCount: members.length + 1);
+    chats[id] = MsChat(id: id, kind: kind, title: title, description: description, ownerId: 'me', role: MemberRole.owner, isPublic: isPublic, publicUsername: publicUsername, avatarColor: avatarColor, avatarUrl: avatarUrl, membersCount: members.length + 1);
     memberMap[id] = {
       'me': MemberInfo('me', MemberRole.owner, DateTime.now()),
       for (final u in members) u: MemberInfo(u, kind == ChatKind.channel ? MemberRole.subscriber : MemberRole.member, DateTime.now()),
@@ -308,6 +308,18 @@ class DemoBackend implements MsBackend {
 
   @override
   Future<void> updateChat(MsChat c) async => chats[c.id] = c;
+
+  /// Как на сервере: галочку выдаёт только @mih и только каналам.
+  String demoNickname = 'mih';
+
+  @override
+  Future<bool> setChatVerified(String chatId, bool verified) async {
+    if (demoNickname.toLowerCase() != 'mih') throw BackendError('forbidden', 'Only @mih can verify channels');
+    final c = chats[chatId];
+    if (c == null || c.kind != ChatKind.channel) throw BackendError('server', 'Only channels can be verified');
+    c.isVerified = verified;
+    return verified;
+  }
 
   @override
   Future<int> addMembers(String chatId, List<String> userIds) async {

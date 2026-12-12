@@ -8,6 +8,7 @@ import '../models.dart';
 import '../theme.dart';
 import 'chat_screen.dart';
 import 'common.dart';
+import 'media.dart' show pickAvatar;
 import 'shell.dart';
 
 class NewMessageScreen extends StatefulWidget {
@@ -69,12 +70,44 @@ class _CreateChatScreenState extends State<CreateChatScreen> {
   bool _public = false;
   String _color = accentPresets[2];
   bool _busy = false;
+  bool _uploading = false;
+  String? _avatarUrl;
   int _step = 0;
 
   bool get _channel => widget.kind == ChatKind.channel;
 
+  /// Фото канала/группы при создании: доступно всем. Файл кладётся в u/<мой id>/…,
+  /// ссылка передаётся в remsg_create_chat(p_avatar_url).
+  Future<void> _pickPhoto() async {
+    if (_avatarUrl != null) {
+      final remove = await showModalBottomSheet<bool>(
+        context: context,
+        showDragHandle: true,
+        builder: (s) => SafeArea(child: Column(mainAxisSize: MainAxisSize.min, children: [
+              ListTile(leading: const Icon(Icons.add_a_photo_outlined), title: Text(tr('Изменить фото', 'Change photo')), onTap: () => Navigator.pop(s, false)),
+              ListTile(leading: Icon(Icons.hide_image_outlined, color: context.pal.danger), title: Text(tr('Удалить фото', 'Remove photo'), style: TextStyle(color: context.pal.danger)), onTap: () => Navigator.pop(s, true)),
+            ])),
+      );
+      if (remove == null || !mounted) return;
+      if (remove) return setState(() => _avatarUrl = null);
+    }
+    final ms = context.msRead;
+    final jpeg = await pickAvatar(context);
+    if (jpeg == null || !mounted) return;
+    setState(() => _uploading = true);
+    try {
+      final url = await ms.uploadImage(jpeg);
+      if (mounted) setState(() => _avatarUrl = url);
+    } catch (e) {
+      if (mounted) context.msToast(errorText(e));
+    } finally {
+      if (mounted) setState(() => _uploading = false);
+    }
+  }
+
   Future<void> _create() async {
     if (_title.text.trim().isEmpty) return context.msToast(tr('Введите название', 'Enter a name'));
+    if (_uploading) return context.msToast(tr('Фото ещё загружается…', 'Photo is still uploading…'));
     if (_public && !RegExp(r'^[A-Za-z][A-Za-z0-9_]{4,31}$').hasMatch(_link.text.trim())) {
       return context.msToast(tr('Ссылка: 5–32 латинских символа, цифры и _', 'Link: 5–32 latin letters, digits and _'));
     }
@@ -90,6 +123,7 @@ class _CreateChatScreenState extends State<CreateChatScreen> {
         isPublic: _public,
         publicUsername: _public ? _link.text.trim() : null,
         avatarColor: _color,
+        avatarUrl: _avatarUrl,
       );
       nav.pushReplacement(msRoute(ChatScreen(chatId: id)));
     } catch (e) {
@@ -148,7 +182,25 @@ class _CreateChatScreenState extends State<CreateChatScreen> {
           color: p.card,
           padding: const EdgeInsets.all(16),
           child: Row(children: [
-            MsAvatar(name: _title.text.isEmpty ? (_channel ? 'К' : 'Г') : _title.text, color: _color, size: 64, icon: _title.text.isEmpty ? (_channel ? Icons.campaign_rounded : Icons.group_rounded) : null),
+            GestureDetector(
+              key: const ValueKey('create-avatar'),
+              onTap: _uploading ? null : _pickPhoto,
+              child: Stack(clipBehavior: Clip.none, children: [
+                MsAvatar(name: _title.text.isEmpty ? (_channel ? 'К' : 'Г') : _title.text, url: _avatarUrl, color: _color, size: 64, icon: _title.text.isEmpty && _avatarUrl == null ? (_channel ? Icons.campaign_rounded : Icons.group_rounded) : null),
+                if (_uploading)
+                  const Positioned.fill(child: DecoratedBox(decoration: BoxDecoration(color: Colors.black38, shape: BoxShape.circle), child: Center(child: SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.4, color: Colors.white))))),
+                Positioned(
+                  right: -2,
+                  bottom: -2,
+                  child: Container(
+                    width: 26,
+                    height: 26,
+                    decoration: BoxDecoration(color: p.accent, shape: BoxShape.circle, border: Border.all(color: p.card, width: 2)),
+                    child: const Icon(Icons.photo_camera_rounded, color: Colors.white, size: 14),
+                  ),
+                ),
+              ]),
+            ),
             const SizedBox(width: 14),
             Expanded(child: TextField(controller: _title, autofocus: true, maxLength: 128, onChanged: (_) => setState(() {}), decoration: InputDecoration(hintText: _channel ? tr('Название канала', 'Channel name') : tr('Название группы', 'Group name'), counterText: ''))),
           ]),

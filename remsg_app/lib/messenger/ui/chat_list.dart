@@ -247,7 +247,7 @@ class ChatTile extends StatelessWidget {
                         Expanded(
                           child: NameLine(
                             name: title,
-                            verified: peer?.verified == true && !c.isSaved,
+                            verified: (peer?.verified == true && !c.isSaved) || c.isVerified,
                             emoji: c.kind == ChatKind.direct && !c.isSaved ? peer?.emojiStatus : null,
                             muted: c.muted,
                             icon: c.kind == ChatKind.channel ? Icons.campaign_rounded : (c.kind == ChatKind.group ? Icons.group_rounded : null),
@@ -403,7 +403,7 @@ class _PublicRow extends StatelessWidget {
     final joined = ms.chats.containsKey(c.id);
     return ListTile(
       leading: MsAvatar(name: c.title, url: c.avatarUrl, color: c.avatarColor, size: 46),
-      title: Text(c.title, style: TextStyle(fontWeight: FontWeight.w700, color: p.ink)),
+      title: NameLine(name: c.title, verified: c.isVerified, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: p.ink)),
       subtitle: Text('${c.username != null ? '@${c.username} · ' : ''}${compactCount(c.members)} ${c.kind == ChatKind.channel ? tr('подписчиков', 'subscribers') : tr('участников', 'members')}', style: TextStyle(color: p.muted)),
       trailing: joined
           ? null

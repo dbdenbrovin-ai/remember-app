@@ -92,6 +92,15 @@ void main() {
         s.accent = '#8C64D8';
         s.wallpaper = 'lavender';
       }));
+  testWidgets('m24 emoji panel', (t) => shot(t, 'm24_emoji_panel', const ChatScreen(chatId: 'd-anya'), act: (t, _) async {
+        await t.tap(find.byKey(const ValueKey('emoji-toggle')));
+        await t.pump(const Duration(milliseconds: 400));
+        await t.tap(find.byKey(const ValueKey('emoji-tab-1')));
+        await t.pump(const Duration(milliseconds: 300));
+        await t.tap(find.byKey(const ValueKey('emoji-😍')));
+        await t.pump(const Duration(milliseconds: 300));
+      }));
+  testWidgets('m25 channel info (@mih)', (t) => shot(t, 'm25_channel_info_verify', const ChatInfoScreen(chatId: 'news')));
   testWidgets('m23 ios chats', (t) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     try {

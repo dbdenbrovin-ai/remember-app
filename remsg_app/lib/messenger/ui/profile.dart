@@ -626,6 +626,7 @@ class ChatInfoScreen extends StatefulWidget {
 }
 
 class _ChatInfoScreenState extends State<ChatInfoScreen> {
+  bool _avatarBusy = false;
   List<MemberInfo>? _members;
 
   @override
@@ -723,6 +724,48 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
     }
   }
 
+  /// Фото канала/группы: выбрать, сжать в JPEG, загрузить в remsg-media и сохранить (любой владелец/админ).
+  Future<void> _avatarMenu(MsChat c) async {
+    final p = context.pal;
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (s) => SafeArea(child: Column(mainAxisSize: MainAxisSize.min, children: [
+            ListTile(leading: const Icon(Icons.add_a_photo_outlined), title: Text(c.avatarUrl == null ? tr('Выбрать фото', 'Set photo') : tr('Изменить фото', 'Change photo')), onTap: () => Navigator.pop(s, 'pick')),
+            if (c.avatarUrl != null)
+              ListTile(leading: Icon(Icons.hide_image_outlined, color: p.danger), title: Text(tr('Удалить фото', 'Remove photo'), style: TextStyle(color: p.danger)), onTap: () => Navigator.pop(s, 'remove')),
+          ])),
+    );
+    if (choice == null || !mounted) return;
+    final ms = context.msRead;
+    final prev = c.avatarUrl;
+    try {
+      if (choice == 'pick') {
+        final jpeg = await pickAvatar(context);
+        if (jpeg == null || !mounted) return;
+        setState(() => _avatarBusy = true);
+        c.avatarUrl = await ms.uploadImage(jpeg, chatId: c.id);
+      } else {
+        c.avatarUrl = null;
+      }
+      await ms.updateChat(c);
+    } catch (e) {
+      c.avatarUrl = prev;
+      if (mounted) context.msToast(errorText(e));
+    } finally {
+      if (mounted) setState(() => _avatarBusy = false);
+    }
+  }
+
+  Future<void> _toggleVerified(MsChat c, bool v) async {
+    try {
+      await context.msRead.setChatVerified(c, v);
+      if (mounted) context.msToast(v ? tr('Галочка выдана', 'Channel verified') : tr('Галочка снята', 'Badge removed'), icon: Icons.verified_rounded);
+    } catch (e) {
+      if (mounted) context.msToast(errorText(e));
+    }
+  }
+
   Future<void> _edit(MsChat c) async {
     final title = TextEditingController(text: c.title), desc = TextEditingController(text: c.description);
     var comments = c.commentsEnabled;
@@ -783,9 +826,31 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
                 const Spacer(),
                 if (c.role.canManage) TextButton(onPressed: () => _edit(c), child: Text(tr('Изм.', 'Edit'), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 16))),
               ]),
-              ChatAvatar(c, size: 104),
+              GestureDetector(
+                key: const ValueKey('chat-avatar'),
+                onTap: c.role.canManage && !_avatarBusy ? () => _avatarMenu(c) : null,
+                child: Stack(children: [
+                  ChatAvatar(c, size: 104),
+                  if (_avatarBusy)
+                    const Positioned.fill(child: DecoratedBox(decoration: BoxDecoration(color: Colors.black38, shape: BoxShape.circle), child: Center(child: CircularProgressIndicator(color: Colors.white)))),
+                  if (c.role.canManage)
+                    Positioned(
+                      right: 0,
+                      bottom: 0,
+                      child: Container(
+                        width: 32,
+                        height: 32,
+                        decoration: BoxDecoration(color: p.accent, shape: BoxShape.circle, border: Border.all(color: Colors.white, width: 2)),
+                        child: const Icon(Icons.photo_camera_rounded, color: Colors.white, size: 17),
+                      ),
+                    ),
+                ]),
+              ),
               const SizedBox(height: 12),
-              Padding(padding: const EdgeInsets.symmetric(horizontal: 20), child: Text(c.title, textAlign: TextAlign.center, style: const TextStyle(fontSize: 23, fontWeight: FontWeight.w900, color: Colors.white))),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: NameLine(name: c.title, verified: c.isVerified, style: const TextStyle(fontSize: 23, fontWeight: FontWeight.w900, color: Colors.white)),
+              ),
               const SizedBox(height: 3),
               Text(membersLabel(c), style: TextStyle(color: Colors.white.withValues(alpha: .85))),
             ]),
@@ -794,8 +859,28 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
         MsSection(children: [
           if (c.description.isNotEmpty) _InfoRow(label: tr('описание', 'description'), value: c.description),
           if (c.isPublic && c.publicUsername != null) _InfoRow(label: tr('ссылка', 'link'), value: 'remsg/${c.publicUsername}', valueColor: p.link),
+          if (c.isVerified) _InfoRow(label: tr('статус', 'status'), value: tr('Подтверждённый канал', 'Verified channel'), leading: VerifiedMark(color: p.accent)),
           MsSwitchTile(icon: Icons.notifications_rounded, iconColor: const Color(0xFFE53935), title: tr('Уведомления', 'Notifications'), value: !c.muted, onChanged: (v) => ms.setMuted(c, !v)),
+          if (c.role.canManage)
+            MsTile(icon: Icons.add_a_photo_rounded, iconColor: p.accent, title: c.avatarUrl == null ? tr('Установить фото', 'Set photo') : tr('Изменить фото', 'Change photo'), onTap: _avatarBusy ? null : () => _avatarMenu(c)),
         ]),
+        // Галочку видит и выдаёт только @mih (сервер проверяет это сам в remsg_set_chat_verified).
+        if (ms.isMih && c.kind == ChatKind.channel)
+          MsSection(
+            title: tr('Верификация', 'Verification'),
+            footer: tr('Видно только вам (@mih). Галочка появится у канала у всех пользователей.', 'Only you (@mih) can see this. The badge is shown to everyone.'),
+            children: [
+              MsSwitchTile(
+                key: const ValueKey('verify-switch'),
+                icon: Icons.verified_rounded,
+                iconColor: const Color(0xFF3390EC),
+                title: tr('Верифицированный канал', 'Verified channel'),
+                subtitle: c.isVerified ? tr('Снять галочку', 'Remove badge') : tr('Выдать галочку', 'Grant badge'),
+                value: c.isVerified,
+                onChanged: (v) => _toggleVerified(c, v),
+              ),
+            ],
+          ),
         MsSection(title: c.kind == ChatKind.channel ? tr('Подписчики', 'Subscribers') : tr('Участники', 'Members'), children: [
           if (c.role.canManage) MsTile(icon: Icons.person_add_alt_1_rounded, title: c.kind == ChatKind.channel ? tr('Добавить подписчиков', 'Add subscribers') : tr('Добавить участников', 'Add members'), onTap: () => _addMembers(c)),
           if (_members == null) Padding(padding: const EdgeInsets.all(18), child: Center(child: CircularProgressIndicator(color: p.accent))),

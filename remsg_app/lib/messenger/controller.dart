@@ -299,8 +299,8 @@ class MsController extends ChangeNotifier with WidgetsBindingObserver {
     return id;
   }
 
-  Future<String> createChat({required ChatKind kind, required String title, String description = '', List<String> members = const [], bool isPublic = false, String? publicUsername, String avatarColor = '#3390EC'}) async {
-    final id = await backend.createChat(kind: kind, title: title, description: description, members: members, isPublic: isPublic, publicUsername: publicUsername, avatarColor: avatarColor);
+  Future<String> createChat({required ChatKind kind, required String title, String description = '', List<String> members = const [], bool isPublic = false, String? publicUsername, String avatarColor = '#3390EC', String? avatarUrl}) async {
+    final id = await backend.createChat(kind: kind, title: title, description: description, members: members, isPublic: isPublic, publicUsername: publicUsername, avatarColor: avatarColor, avatarUrl: avatarUrl);
     await refreshChats();
     return id;
   }
@@ -308,6 +308,23 @@ class MsController extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> updateChat(MsChat c) async {
     await backend.updateChat(c);
     chats[c.id] = c;
+    notifyListeners();
+  }
+
+  /// Текущий пользователь — @mih (только ему показываем кнопку галочки; сервер проверяет сам).
+  bool get isMih => (account?.nickname ?? me?.username ?? '').trim().replaceFirst('@', '').toLowerCase() == 'mih';
+
+  Future<void> setChatVerified(MsChat c, bool verified) async {
+    final prev = c.isVerified;
+    c.isVerified = verified;
+    notifyListeners();
+    try {
+      c.isVerified = await backend.setChatVerified(c.id, verified);
+    } catch (_) {
+      c.isVerified = prev;
+      notifyListeners();
+      rethrow;
+    }
     notifyListeners();
   }
 
@@ -860,6 +877,7 @@ class MsController extends ChangeNotifier with WidgetsBindingObserver {
     c.isPublic = row['is_public'] == true;
     c.publicUsername = row['public_username'] as String?;
     c.commentsEnabled = row['comments_enabled'] != false;
+    if (row.containsKey('is_verified')) c.isVerified = row['is_verified'] == true;
     notifyListeners();
   }
 

@@ -22,8 +22,9 @@ class MemberInfo {
 }
 
 class PublicChat {
-  const PublicChat({required this.id, required this.kind, required this.title, this.description = '', this.username, this.avatarUrl, this.avatarColor = '#3390EC', this.members = 0});
+  const PublicChat({required this.id, required this.kind, required this.title, this.description = '', this.username, this.avatarUrl, this.avatarColor = '#3390EC', this.members = 0, this.isVerified = false});
   final String id, title, description, avatarColor;
+  final bool isVerified;
   final ChatKind kind;
   final String? username, avatarUrl;
   final int members;
@@ -72,8 +73,10 @@ abstract class MsBackend {
   Future<void> editMessage(String id, String body);
   Future<void> deleteMessage(String id);
   Future<String> openDirect(String peerId);
-  Future<String> createChat({required ChatKind kind, required String title, String description = '', List<String> members = const [], bool isPublic = false, String? publicUsername, String avatarColor = '#3390EC'});
+  Future<String> createChat({required ChatKind kind, required String title, String description = '', List<String> members = const [], bool isPublic = false, String? publicUsername, String avatarColor = '#3390EC', String? avatarUrl});
   Future<void> updateChat(MsChat c);
+  /// Выдать/снять галочку каналу. Сервер разрешает только @mih.
+  Future<bool> setChatVerified(String chatId, bool verified);
   Future<int> addMembers(String chatId, List<String> userIds);
   Future<void> setRole(String chatId, String userId, MemberRole role);
   Future<void> removeMember(String chatId, String userId);
@@ -110,6 +113,7 @@ class SupabaseBackend implements MsBackend {
       for (final code in ['privacy_restricted', 'forbidden', 'user_not_found', 'not_public', 'title_required']) {
         if (m.contains(code)) throw BackendError(code);
       }
+      if (m.contains('Only @mih')) throw BackendError('forbidden', m);
       if (m.contains('remsg_conversations_public_username')) throw BackendError('username_taken');
       throw BackendError('server', m);
     }
@@ -196,6 +200,7 @@ class SupabaseBackend implements MsBackend {
               avatarUrl: r['avatar_url'] as String?,
               avatarColor: r['avatar_color']?.toString() ?? '#3390EC',
               members: (r['members_count'] as num?)?.toInt() ?? 0,
+              isVerified: r['is_verified'] == true,
             )
         ];
       });
@@ -289,17 +294,37 @@ class SupabaseBackend implements MsBackend {
   Future<String> openDirect(String peerId) => _guard(() async => (await sb.rpc('remsg_open_direct', params: {'p_peer': peerId})).toString());
 
   @override
-  Future<String> createChat({required ChatKind kind, required String title, String description = '', List<String> members = const [], bool isPublic = false, String? publicUsername, String avatarColor = '#3390EC'}) =>
-      _guard(() async => (await sb.rpc('remsg_create_chat', params: {
-            'p_kind': kind.name,
-            'p_title': title,
-            'p_description': description,
-            'p_members': members,
-            'p_is_public': isPublic,
-            'p_public_username': publicUsername,
-            'p_avatar_color': avatarColor,
-          }))
-              .toString());
+  Future<String> createChat({required ChatKind kind, required String title, String description = '', List<String> members = const [], bool isPublic = false, String? publicUsername, String avatarColor = '#3390EC', String? avatarUrl}) =>
+      _guard(() async {
+        final params = <String, dynamic>{
+          'p_kind': kind.name,
+          'p_title': title,
+          'p_description': description,
+          'p_members': members,
+          'p_is_public': isPublic,
+          'p_public_username': publicUsername,
+          'p_avatar_color': avatarColor,
+        };
+        if (avatarUrl == null) return (await sb.rpc('remsg_create_chat', params: params)).toString();
+        try {
+          return (await sb.rpc('remsg_create_chat', params: {...params, 'p_avatar_url': avatarUrl})).toString();
+        } on PostgrestException catch (e) {
+          // миграция 1.0.1 ещё не применена: создаём без фото и ставим его отдельным вызовом
+          if (e.code != 'PGRST202' && !e.message.contains('p_avatar_url')) rethrow;
+          final id = (await sb.rpc('remsg_create_chat', params: params)).toString();
+          await sb.rpc('remsg_update_chat', params: {
+            'p_chat': id, 'p_title': title, 'p_description': description, 'p_avatar_url': avatarUrl, 'p_avatar_color': avatarColor,
+            'p_is_public': isPublic, 'p_public_username': publicUsername, 'p_comments_enabled': true,
+          });
+          return id;
+        }
+      });
+
+  @override
+  Future<bool> setChatVerified(String chatId, bool verified) => _guard(() async {
+        final v = await sb.rpc('remsg_set_chat_verified', params: {'p_chat_id': chatId, 'p_verified': verified});
+        return v == true;
+      });
 
   @override
   Future<void> updateChat(MsChat c) => _guard(() async {

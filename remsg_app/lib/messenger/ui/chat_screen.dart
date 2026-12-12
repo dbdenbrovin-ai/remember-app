@@ -12,6 +12,7 @@ import '../settings.dart';
 import '../theme.dart';
 import '../translate.dart';
 import 'common.dart';
+import 'emoji_panel.dart';
 import 'media.dart';
 import 'profile.dart';
 import 'settings_screens.dart' show WallpaperScreen;
@@ -35,6 +36,7 @@ class _ChatScreenState extends State<ChatScreen> {
   MsMessage? _replyTo;
   MsMessage? _editing;
   bool _showDown = false;
+  bool _emojiOpen = false;
   late final MsController _ms;
   DateTime? _unreadFrom;
 
@@ -99,6 +101,30 @@ class _ChatScreenState extends State<ChatScreen> {
     await _ms.sendImage(widget.chatId, r.$1, caption: caption, w: r.$2, h: r.$3, threadRoot: _root);
   }
 
+  /// Кнопка 😊 в композере: открывает встроенную панель эмодзи вместо клавиатуры
+  /// (раньше это была просто иконка без обработчика — тап только открывал клавиатуру).
+  void _toggleEmoji() {
+    if (_emojiOpen) {
+      setState(() => _emojiOpen = false);
+      _focus.requestFocus();
+      SystemChannels.textInput.invokeMethod<void>('TextInput.show');
+    } else {
+      final sel = _text.selection;
+      _focus.unfocus();
+      SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
+      // unfocus не должен сбрасывать позицию курсора — вставляем туда, где он был
+      if (sel.isValid) _text.selection = sel;
+      setState(() => _emojiOpen = true);
+    }
+  }
+
+  void _insertEmoji(String e) {
+    _text.value = insertAtCursor(_text.value, e);
+    _ms.userTyping(widget.chatId);
+  }
+
+  void _emojiBackspace() => _text.value = backspaceAtCursor(_text.value);
+
   void _openInfo(MsChat c) {
     if (c.kind == ChatKind.direct) {
       Navigator.of(context).push(msRoute(c.isSaved ? UserProfileScreen(userId: _ms.uid!) : UserProfileScreen(userId: c.peerId!, fromChat: true)));
@@ -135,7 +161,12 @@ class _ChatScreenState extends State<ChatScreen> {
 
     return ListenableBuilder(
       listenable: Listenable.merge([MsTranslate.instance, MsSettings.instance]),
-      builder: (context, _) => Scaffold(
+      builder: (context, _) => PopScope(
+        canPop: !_emojiOpen,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop && _emojiOpen) setState(() => _emojiOpen = false);
+        },
+        child: Scaffold(
         backgroundColor: p.bg,
         appBar: _header(c, ms, p),
         body: ChatWallpaper(
@@ -188,6 +219,7 @@ class _ChatScreenState extends State<ChatScreen> {
           ),
         ),
       ),
+      ),
     );
   }
 
@@ -232,7 +264,7 @@ class _ChatScreenState extends State<ChatScreen> {
                 children: [
                   NameLine(
                     name: title,
-                    verified: _root == null && (peer?.verified ?? false) && !c.isSaved,
+                    verified: _root == null && (((peer?.verified ?? false) && !c.isSaved) || c.isVerified),
                     emoji: _root == null ? peer?.emojiStatus : null,
                     muted: c.muted,
                     style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800, color: p.ink),
@@ -425,9 +457,23 @@ class _ChatScreenState extends State<ChatScreen> {
                         borderRadius: BorderRadius.circular(20),
                         border: Border.all(color: p.separator),
                       ),
-                      child: TextField(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          IconButton(
+                            key: const ValueKey('emoji-toggle'),
+                            tooltip: _emojiOpen ? tr('Клавиатура', 'Keyboard') : tr('Эмодзи', 'Emoji'),
+                            visualDensity: VisualDensity.compact,
+                            icon: Icon(_emojiOpen ? Icons.keyboard_alt_outlined : Icons.emoji_emotions_outlined, color: _emojiOpen ? p.accent : p.muted),
+                            onPressed: _toggleEmoji,
+                          ),
+                          Expanded(
+                            child: TextField(
                         controller: _text,
                         focusNode: _focus,
+                        onTap: () {
+                          if (_emojiOpen) setState(() => _emojiOpen = false);
+                        },
                         minLines: 1,
                         maxLines: 6,
                         textCapitalization: TextCapitalization.sentences,
@@ -443,9 +489,11 @@ class _ChatScreenState extends State<ChatScreen> {
                           border: InputBorder.none,
                           enabledBorder: InputBorder.none,
                           focusedBorder: InputBorder.none,
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-                          suffixIcon: Icon(Icons.emoji_emotions_outlined, color: p.muted),
+                          contentPadding: const EdgeInsets.fromLTRB(2, 9, 14, 9),
                         ),
+                      ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
@@ -470,6 +518,7 @@ class _ChatScreenState extends State<ChatScreen> {
                 ],
               ),
             ),
+            if (_emojiOpen) EmojiPanel(onEmoji: _insertEmoji, onBackspace: _emojiBackspace),
           ],
         ),
       ),
