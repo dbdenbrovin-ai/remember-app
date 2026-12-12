@@ -46,8 +46,8 @@ class _WelcomeScreenState extends State<WelcomeScreen> with SingleTickerProvider
 
   void _open(bool register) => Navigator.of(context).push(PageRouteBuilder(
         transitionDuration: const Duration(milliseconds: 420),
-        pageBuilder: (_, a, __) => AuthScreen(register: register),
-        transitionsBuilder: (_, a, __, child) => FadeTransition(
+        pageBuilder: (_, a, _) => AuthScreen(register: register),
+        transitionsBuilder: (_, a, _, child) => FadeTransition(
             opacity: a,
             child: SlideTransition(
                 position: Tween(begin: const Offset(0, 0.06), end: Offset.zero)

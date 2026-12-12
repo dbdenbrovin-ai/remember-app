@@ -216,7 +216,7 @@ class _AddTaskSheetState extends State<_AddTaskSheet> {
               ),
               ValueListenableBuilder(
                 valueListenable: _c,
-                builder: (_, v, __) => AnimatedScale(
+                builder: (_, v, _) => AnimatedScale(
                   scale: v.text.trim().isEmpty ? 0.8 : 1,
                   duration: const Duration(milliseconds: 200),
                   child: IconButton.filled(

@@ -110,7 +110,7 @@ class _CreateListScreenState extends State<CreateListScreen> {
                       TweenAnimationBuilder<Color?>(
                         tween: ColorTween(end: c),
                         duration: const Duration(milliseconds: 300),
-                        builder: (_, v, __) => Hero(
+                        builder: (_, v, _) => Hero(
                             tag: editing ? 'icon-${widget.edit!.id}' : 'new-list',
                             child: ListIcon(emoji: emoji, color: v ?? c, size: 96)),
                       ),

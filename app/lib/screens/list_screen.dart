@@ -417,7 +417,7 @@ class _AddField extends StatelessWidget {
             ),
             suffixIcon: ValueListenableBuilder(
               valueListenable: controller,
-              builder: (_, v, __) => AnimatedOpacity(
+              builder: (_, v, _) => AnimatedOpacity(
                 duration: const Duration(milliseconds: 150),
                 opacity: v.text.trim().isEmpty ? 0 : 1,
                 child: IconButton(onPressed: onSubmit, icon: Icon(Icons.arrow_upward_rounded, color: color)),

@@ -195,7 +195,6 @@ class NotificationsTab extends StatelessWidget {
     'friend_request' => Icons.person_add_alt_1_rounded,
     'list_added' => Icons.playlist_add_rounded,
     'task_added' => Icons.add_task_rounded,
-    'remsg_message' => Icons.chat_bubble_outline_rounded,
     _ => Icons.notifications_rounded,
   };
 
