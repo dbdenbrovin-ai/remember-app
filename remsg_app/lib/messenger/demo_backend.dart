@@ -79,7 +79,7 @@ class DemoBackend implements MsBackend {
     }
 
     // Канал с постами, реакциями, просмотрами и комментариями
-    final news = MsChat(id: 'news', kind: ChatKind.channel, title: 'REMsg Новости', description: 'Официальный канал REMsg — обновления, советы и закулисье.', avatarColor: '#5B6CF0', ownerId: 'den', isPublic: true, publicUsername: 'remember_news', role: MemberRole.subscriber, createdAt: _ago(d: 30));
+    final news = MsChat(id: 'news', kind: ChatKind.channel, title: 'REMsg Новости', description: 'Официальный канал REMsg — обновления, советы и закулисье.', avatarColor: '#5B6CF0', ownerId: 'den', isPublic: true, publicUsername: 'remsg_news', role: MemberRole.subscriber, createdAt: _ago(d: 30));
     chat(news, {'den': MemberRole.owner, 'me': MemberRole.subscriber, 'anya': MemberRole.subscriber, 'dima': MemberRole.subscriber}, [
       ('den', 'Канал создан', 60 * 24 * 30),
       ('den', '🎉 REMsg 1.0 beta уже доступен\n\nОтдельное приложение для Android и iOS: чаты, группы, каналы и быстрый поиск.', 60 * 26),
