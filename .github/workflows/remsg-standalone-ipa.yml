@@ -1,0 +1,64 @@
+# REMsg (самостоятельное приложение из remsg_app/) — неподписанный iOS IPA для sideload.
+# Подпись не нужна: секреты не используются.
+name: REMsg standalone iOS IPA
+on:
+  push:
+    branches: [feature/remsg-standalone]
+    paths:
+      - 'remsg_app/**'
+      - '.github/workflows/remsg-standalone-ipa.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: remsg-standalone-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ios:
+    name: REMsg iOS IPA (unsigned, ${{ matrix.os }})
+    # arm64 macOS runners are often out of capacity; build on Intel too, whichever finishes first wins
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: remsg_app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.1
+          cache: true
+      - name: Select newest Xcode (iOS 26 SDK needed by connectivity_plus)
+        run: |
+          X=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$X" ]; then sudo xcode-select -s "$X/Contents/Developer"; fi
+          xcodebuild -version
+      - name: Resolve Flutter dependencies
+        run: flutter pub get
+      - name: Analyze
+        run: flutter analyze
+      - name: Install CocoaPods
+        working-directory: remsg_app/ios
+        run: pod install
+      - name: Build iOS without code signing
+        run: flutter build ios --release --no-codesign
+      - name: Package IPA
+        run: |
+          mkdir -p out/Payload
+          cp -R build/ios/iphoneos/Runner.app out/Payload/
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' out/Payload/Runner.app/Info.plist
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' out/Payload/Runner.app/Info.plist
+          cd out && zip -qry REMsg-1.0.0-ios-unsigned.ipa Payload
+          ls -lh REMsg-1.0.0-ios-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: REMsg-1.0.0-iOS-IPA-unsigned-${{ matrix.os }}
+          path: remsg_app/out/REMsg-1.0.0-ios-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 30
