@@ -8,7 +8,6 @@ environment:
 
 dependencies:
   characters: ^1.4.1
-  connectivity_plus: ^7.3.2
   cupertino_ui: ^1.1.7
   flutter:
     sdk: flutter

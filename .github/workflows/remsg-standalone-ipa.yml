@@ -17,13 +17,13 @@ concurrency:
 jobs:
   ios:
     name: REMsg iOS IPA (unsigned, ${{ matrix.os }})
-    # arm64 macOS runners are often out of capacity; build on Intel too, whichever finishes first wins
+    # hosted macOS runners are often out of capacity; try several images, whichever finishes first wins
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, macos-15-intel]
+        os: [macos-latest, macos-26, macos-15, macos-15-intel, macos-14]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 75
     defaults:
       run:
         working-directory: remsg_app
@@ -34,9 +34,9 @@ jobs:
           channel: stable
           flutter-version: 3.50.1
           cache: true
-      - name: Select newest Xcode (iOS 26 SDK needed by connectivity_plus)
+      - name: Select newest Xcode
         run: |
-          X=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          X=$(ls -d /Applications/Xcode_[0-9]*.app 2>/dev/null | sort -V | tail -1)
           if [ -n "$X" ]; then sudo xcode-select -s "$X/Contents/Developer"; fi
           xcodebuild -version
       - name: Resolve Flutter dependencies

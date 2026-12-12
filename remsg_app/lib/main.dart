@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -77,9 +76,8 @@ class AuthGate extends StatefulWidget {
   State<AuthGate> createState() => _AuthGateState();
 }
 
-class _AuthGateState extends State<AuthGate> {
+class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
   StreamSubscription<AuthState>? _sub;
-  StreamSubscription<List<ConnectivityResult>>? _net;
   Session? _session;
 
   @override
@@ -98,11 +96,7 @@ class _AuthGateState extends State<AuthGate> {
         if (MsController.hasInstance) MsController.instance.stop();
       }
     });
-    _net = Connectivity().onConnectivityChanged.listen((r) {
-      if (_session != null && MsController.hasInstance && r.any((e) => e != ConnectivityResult.none)) {
-        MsController.instance.onConnectivityRestored();
-      }
-    });
+    WidgetsBinding.instance.addObserver(this);
   }
 
   void _start() {
@@ -115,9 +109,17 @@ class _AuthGateState extends State<AuthGate> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Вернулись в приложение — переподключаем realtime, если связь пропадала.
+    if (state == AppLifecycleState.resumed && _session != null && MsController.hasInstance) {
+      MsController.instance.onConnectivityRestored();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _sub?.cancel();
-    _net?.cancel();
     super.dispose();
   }
 
