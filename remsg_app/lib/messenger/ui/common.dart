@@ -58,7 +58,15 @@ String errorText(Object e) {
   final s = e.toString();
   if (s.contains('privacy_restricted')) return tr('Пользователь ограничил, кто может ему писать', 'This user restricts who can message them');
   if (s.contains('forbidden')) return tr('Недостаточно прав', 'Not allowed');
-  if (s.contains('username_taken')) return tr('Этот адрес уже занят', 'This link is already taken');
+  if (s.contains('username_taken')) return tr('Этот username уже занят — попробуйте другой', 'This username is taken — try another one');
+  if (s.contains('username_reserved')) return tr('Этот username зарезервирован', 'This username is reserved');
+  if (s.contains('username_invalid')) return tr('Username: 3–24 символа, латиница, цифры и _', 'Username: 3–24 chars, a-z, 0-9 and _');
+  if (s.contains('not_custom_emoji')) return tr('В статус можно поставить только эмодзи, не стикер', 'Only emoji (not stickers) can be a status');
+  if (s.contains('short_name_taken')) return tr('Такая ссылка на пак уже занята', 'This pack link is taken');
+  if (s.contains('short_name_invalid')) return tr('Ссылка пака: 3–32 символа, латиница, цифры и _', 'Pack link: 3–32 chars, a-z, 0-9, _');
+  if (s.contains('pack_empty')) return tr('Сначала добавьте в пак хотя бы одну картинку', 'Add at least one image first');
+  if (s.contains('pack_full')) return tr('В паке уже 120 картинок', 'The pack is full (120)');
+  if (s.contains('first_name_required')) return tr('Укажите имя контакта', 'Enter a first name');
   if (s.contains('network')) return tr('Нет подключения — повторим, когда появится интернет', 'No connection — will retry when online');
   if (s.contains('Bucket not found')) return tr('Хранилище медиа не настроено: выполните SQL REMsg 2.0', 'Media storage missing: run the REMsg 2.0 SQL');
   return tr('Что-то пошло не так. Попробуйте ещё раз.', 'Something went wrong. Please try again.');
@@ -347,6 +355,8 @@ class ChatAvatar extends StatelessWidget {
     final Widget a;
     if (chat.isSaved) {
       a = MsAvatar(name: 'S', color: '#3390EC', icon: Icons.bookmark_rounded, size: size);
+    } else if (chat.kind == ChatKind.bot) {
+      a = BotAvatar(handle: chat.botHandle ?? 'remsg', size: size);
     } else if (chat.kind == ChatKind.direct) {
       a = MsAvatar.user(ms.peerOf(chat), size: size, showOnline: showOnline);
     } else {
@@ -396,10 +406,14 @@ class UnreadBadge extends StatelessWidget {
 
 /// Имя + галочка + emoji-статус.
 class NameLine extends StatelessWidget {
-  const NameLine({super.key, required this.name, this.verified = false, this.emoji, this.style, this.muted = false, this.icon});
+  const NameLine({super.key, required this.name, this.verified = false, this.emoji, this.style, this.muted = false, this.icon, this.emojiUrl, this.bot = false});
   final String name;
   final bool verified, muted;
+  /// Официальный бот: бейдж «бот» после галочки.
+  final bool bot;
   final String? emoji;
+  /// Кастомный эмодзи-статус (картинка из эмодзи-пака), 18–20 px.
+  final String? emojiUrl;
   final TextStyle? style;
   final IconData? icon;
   @override
@@ -414,7 +428,10 @@ class NameLine extends StatelessWidget {
           child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: st),
         ),
         if (verified) ...[SizedBox(width: fs * .22), VerifiedMark(size: fs * 1.02, color: context.pal.accent)],
-        if (emoji != null && emoji!.isNotEmpty) ...[SizedBox(width: fs * .2), Text(emoji!, style: TextStyle(fontSize: fs * .95))],
+        if (bot) ...[SizedBox(width: fs * .3), BotBadge(color: verified ? context.pal.accent : null, size: fs)],
+        if (emojiUrl != null && emojiUrl!.isNotEmpty)
+          ...[SizedBox(width: fs * .25), CustomEmojiImage(emojiUrl!, size: (fs * 1.18).clamp(18.0, 28.0))]
+        else if (emoji != null && emoji!.isNotEmpty) ...[SizedBox(width: fs * .2), Text(emoji!, style: TextStyle(fontSize: fs * .95))],
         if (muted) ...[SizedBox(width: fs * .2), Icon(Icons.volume_off_rounded, size: fs * .85, color: context.pal.muted)],
       ],
     );
@@ -662,4 +679,73 @@ void restoreMessengerErrorWidget() {
   if (prev == null) return;
   ErrorWidget.builder = prev;
   _previousErrorWidget = null;
+}
+
+
+// ------------------------------------------------------------------ REMsg 1.2.0
+/// Картинка кастомного эмодзи / стикера из сети (или memory:/asset: в демо).
+class CustomEmojiImage extends StatelessWidget {
+  const CustomEmojiImage(this.url, {super.key, this.size = 20, this.radius = 4});
+  final String url;
+  final double size, radius;
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    Widget fallback() => Container(
+          width: size,
+          height: size,
+          decoration: BoxDecoration(color: p.accent.withValues(alpha: .18), borderRadius: BorderRadius.circular(size / 3)),
+          alignment: Alignment.center,
+          child: Text('✨', style: TextStyle(fontSize: size * .62, height: 1)),
+        );
+    if (url.startsWith('memory:')) return fallback();
+    final Widget img = url.startsWith('asset:')
+        ? Image.asset(url.substring(6), width: size, height: size, fit: BoxFit.contain, errorBuilder: (_, _, _) => fallback())
+        : Image.network(url, width: size, height: size, fit: BoxFit.contain, filterQuality: FilterQuality.medium, gaplessPlayback: true, errorBuilder: (_, _, _) => fallback());
+    return SizedBox(width: size, height: size, child: ClipRRect(borderRadius: BorderRadius.circular(radius), child: img));
+  }
+}
+
+/// Маленькая капсула «бот» рядом с именем официального бота.
+class BotBadge extends StatelessWidget {
+  const BotBadge({super.key, this.color, this.size = 16});
+  final Color? color;
+  final double size;
+  @override
+  Widget build(BuildContext context) {
+    final c = color ?? context.pal.muted;
+    return Container(
+      padding: EdgeInsets.symmetric(horizontal: size * .32, vertical: size * .06),
+      decoration: BoxDecoration(color: c.withValues(alpha: .14), borderRadius: BorderRadius.circular(size)),
+      child: Text(tr('бот', 'bot'), style: TextStyle(fontSize: size * .66, fontWeight: FontWeight.w800, color: c, height: 1.2)),
+    );
+  }
+}
+
+/// Аватар официального бота: @remsg — логотип REMsg на синем, @stickers — яркий градиент.
+class BotAvatar extends StatelessWidget {
+  const BotAvatar({super.key, required this.handle, this.size = 54});
+  final String handle;
+  final double size;
+  @override
+  Widget build(BuildContext context) {
+    final stickers = handle == 'stickers';
+    return Container(
+      key: ValueKey('bot-avatar-$handle'),
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: stickers ? const [Color(0xFFFFB13D), Color(0xFFFF5E8A), Color(0xFFB45CFF)] : const [Color(0xFF5AB8FF), Color(0xFF2F7CF6)],
+        ),
+      ),
+      alignment: Alignment.center,
+      child: stickers
+          ? Text('🎨', style: TextStyle(fontSize: size * .48, height: 1))
+          : ClipOval(child: Image.asset('assets/images/logo.png', width: size * .7, height: size * .7, fit: BoxFit.cover, errorBuilder: (_, _, _) => Icon(Icons.shield_rounded, color: Colors.white, size: size * .5))),
+    );
+  }
 }

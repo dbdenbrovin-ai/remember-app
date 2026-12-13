@@ -3,7 +3,6 @@ import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:supabase_flutter/supabase_flutter.dart' show Supabase;
 
 import '../../theme.dart' show hexColor;
 import '../../widgets/common.dart' show StoreCtx;
@@ -13,6 +12,8 @@ import '../models.dart';
 import '../theme.dart';
 import 'chat_screen.dart';
 import 'common.dart';
+import 'contact_sheet.dart';
+import 'device_gate.dart' show remsgSignOut;
 import 'media.dart';
 import 'settings_screens.dart' show PrivacyScreen;
 import 'shell.dart';
@@ -154,7 +155,7 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
               const SizedBox(height: 12),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 20),
-                child: NameLine(name: u.name, verified: u.verified, emoji: u.emojiStatus, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: Colors.white)),
+                child: NameLine(name: u.name, verified: u.verified, emoji: u.emojiStatus, emojiUrl: u.statusEmojiUrl, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: Colors.white)),
               ),
               const SizedBox(height: 3),
               Text(own ? tr('в сети', 'online') : presence(u), style: TextStyle(color: Colors.white.withValues(alpha: .85), fontSize: 15)),
@@ -184,7 +185,32 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
             context.msToast(tr('Скопировано', 'Copied'), icon: Icons.copy_rounded);
           }),
           if (u.verified) _InfoRow(label: tr('статус', 'status'), value: tr('Подтверждённый аккаунт', 'Verified account'), leading: VerifiedMark(color: accent)),
+          if (!own && ms.contactOf(u.id) != null && ms.originalName(u.id) != u.name && ms.originalName(u.id).isNotEmpty)
+            _InfoRow(label: tr('имя в профиле', 'profile name'), value: ms.originalName(u.id)),
         ]),
+        if (!own)
+          MsSection(children: [
+            if (ms.contactOf(u.id) == null)
+              MsTile(key: const ValueKey('profile-add-contact'), icon: Icons.person_add_alt_1_rounded, iconColor: p.accent, title: tr('Добавить в контакты', 'Add to contacts'), onTap: () => showContactSheet(context, u.id))
+            else ...[
+              MsTile(key: const ValueKey('profile-edit-contact'), icon: Icons.edit_rounded, iconColor: p.accent, title: tr('Изменить контакт', 'Edit contact'), onTap: () => showContactSheet(context, u.id)),
+              MsTile(
+                key: const ValueKey('profile-delete-contact'),
+                icon: Icons.person_remove_rounded,
+                iconColor: p.danger,
+                danger: true,
+                title: tr('Удалить из контактов', 'Remove from contacts'),
+                onTap: () async {
+                  try {
+                    await ms.deleteContact(u.id);
+                    if (context.mounted) context.msToast(tr('Удалено из контактов', 'Removed from contacts'), icon: Icons.person_remove_rounded);
+                  } catch (e) {
+                    if (context.mounted) context.msToast(errorText(e));
+                  }
+                },
+              ),
+            ],
+          ]),
         ...widgets,
         const SizedBox(height: 30),
       ]),
@@ -330,6 +356,8 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
 
   String get _fullName => '${_first.text.trim()} ${_last.text.trim()}'.trim();
   late final _bio = TextEditingController(text: _u.bio);
+  late final _username = TextEditingController(text: _u.username);
+  String? _usernameServerError;
   late final _status = TextEditingController(text: _u.statusText);
   bool _busy = false;
 
@@ -356,11 +384,43 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
         _ => Icons.campaign_outlined,
       };
 
+  /// Подсказка к полю @username (живая проверка).
+  String? get _usernameHint {
+    final raw = _username.text.trim().replaceFirst('@', '');
+    if (raw.toLowerCase() == _u.username.toLowerCase()) return null;
+    return switch (usernameError(raw)) {
+      'short' => tr('Минимум 3 символа', 'At least 3 characters'),
+      'long' => tr('Максимум 24 символа', 'At most 24 characters'),
+      'chars' => tr('Только латиница a–z, цифры и _', 'Only a–z, 0–9 and _'),
+      'reserved' => tr('Этот username зарезервирован', 'This username is reserved'),
+      _ => _usernameServerError,
+    };
+  }
+
+  bool get _usernameChanged => _username.text.trim().replaceFirst('@', '').toLowerCase() != _u.username.toLowerCase();
+
   Future<void> _save() async {
+    if (_usernameChanged && usernameError(_username.text.trim().replaceFirst('@', '')) != null) {
+      context.msToast(_usernameHint ?? tr('Проверьте username', 'Check the username'));
+      return;
+    }
     setState(() => _busy = true);
     final nav = Navigator.of(context);
+    final ms = context.msRead;
     try {
-      await context.msRead.updateProfile(_u.copyWith(name: _fullName.isEmpty ? _u.name : _fullName, bio: _bio.text.trim(), statusText: _status.text.trim()));
+      if (_usernameChanged) {
+        try {
+          final nu = await ms.updateUsername(_username.text);
+          _u = _u.copyWith(username: nu);
+        } catch (e) {
+          if (mounted) setState(() => _usernameServerError = errorText(e));
+          if (mounted) context.msToast(errorText(e), icon: Icons.alternate_email_rounded);
+          return;
+        }
+      }
+      final cur = ms.me;
+      if (cur?.statusEmojiUrl != null && _u.statusEmojiUrl == null) await ms.setStatusEmoji(text: _u.emojiStatus);
+      await ms.updateProfile(_u.copyWith(name: _fullName.isEmpty ? _u.name : _fullName, bio: _bio.text.trim(), statusText: _status.text.trim()));
       nav.pop();
     } catch (e) {
       if (mounted) context.msToast(errorText(e));
@@ -538,9 +598,36 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
           children: [field(_bio, tr('О себе', 'Bio'), maxLength: 300, maxLines: 4)],
         ),
         MsSection(
-          footer: tr('Username задаётся при регистрации и не меняется.', 'Your username is set at sign-up and cannot be changed.'),
+          footer: _usernameHint ??
+              (_usernameChanged
+                  ? tr('@${_username.text.trim().replaceFirst('@', '').toLowerCase()} — сохраните, чтобы занять. Старый username освободится.', 'Save to claim it.')
+                  : tr('По username вас найдут в поиске. Можно использовать a–z, 0–9 и _, от 3 до 24 символов.', 'People can find you by username: a–z, 0–9, _, 3–24 chars.')),
           children: [
-            MsTile(icon: Icons.alternate_email_rounded, iconColor: const Color(0xFF8E8E93), title: tr('Имя пользователя', 'Username'), value: '@${_u.username}', trailing: Padding(padding: const EdgeInsets.only(left: 6), child: Icon(Icons.lock_outline_rounded, color: p.muted, size: 18))),
+            TextField(
+              key: const ValueKey('profile-username'),
+              controller: _username,
+              maxLength: 24,
+              autocorrect: false,
+              enableSuggestions: false,
+              keyboardType: TextInputType.visiblePassword,
+              inputFormatters: [FilteringTextInputFormatter.deny(RegExp(r'\s'))],
+              onChanged: (_) => setState(() => _usernameServerError = null),
+              style: TextStyle(fontSize: 16.5, color: p.ink),
+              decoration: InputDecoration(
+                prefixIcon: Padding(padding: const EdgeInsets.only(left: 16, right: 2), child: Text('@', style: TextStyle(fontSize: 16.5, color: p.muted, fontWeight: FontWeight.w700))),
+                prefixIconConstraints: const BoxConstraints(minWidth: 0, minHeight: 0),
+                suffixIcon: !_usernameChanged
+                    ? null
+                    : Icon(_usernameHint == null ? Icons.check_circle_rounded : Icons.error_rounded, color: _usernameHint == null ? p.green : p.danger, size: 20),
+                hintText: 'username',
+                counterText: '',
+                filled: false,
+                border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
+                contentPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 15),
+              ),
+            ),
           ],
         ),
         MsSection(children: [
@@ -565,13 +652,28 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
           MsTile(icon: Icons.sync_rounded, iconColor: const Color(0xFF5B6CF0), title: tr('Взять из аккаунта', 'Copy from account'), subtitle: tr('Аватар и имя из основного профиля', 'Photo and name from your main profile'), onTap: _syncAccount),
         ]),
         MsSection(title: tr('Эмодзи-статус', 'Emoji status'), children: [
+          MsTile(
+            key: const ValueKey('profile-custom-status'),
+            icon: Icons.auto_awesome_rounded,
+            iconColor: const Color(0xFFAF52DE),
+            title: tr('Изменить эмодзи-статус', 'Change emoji status'),
+            subtitle: tr('Кастомные эмодзи из паков', 'Custom emoji from packs'),
+            trailing: _u.statusEmojiUrl == null ? null : CustomEmojiImage(_u.statusEmojiUrl!, size: 24),
+            onTap: () async {
+              final ms = context.msRead;
+              await showStatusEmojiPicker(context);
+              if (!mounted) return;
+              final m = ms.me;
+              setState(() => _u = _u.copyWith(statusEmojiUrl: m?.statusEmojiUrl, clearStatusEmojiUrl: m?.statusEmojiUrl == null, emojiStatus: m?.emojiStatus, clearEmojiStatus: m?.emojiStatus == null));
+            },
+          ),
           Padding(
             padding: const EdgeInsets.all(10),
             child: Wrap(spacing: 4, runSpacing: 4, children: [
-              GestureDetector(onTap: () => setState(() => _u = _u.copyWith(clearEmojiStatus: true)), child: Container(width: 42, height: 42, alignment: Alignment.center, decoration: BoxDecoration(borderRadius: BorderRadius.circular(10), color: _u.emojiStatus == null ? p.accent.withValues(alpha: .15) : null), child: Icon(Icons.block_rounded, color: p.muted))),
+              GestureDetector(onTap: () => setState(() => _u = _u.copyWith(clearEmojiStatus: true, clearStatusEmojiUrl: true)), child: Container(width: 42, height: 42, alignment: Alignment.center, decoration: BoxDecoration(borderRadius: BorderRadius.circular(10), color: _u.emojiStatus == null ? p.accent.withValues(alpha: .15) : null), child: Icon(Icons.block_rounded, color: p.muted))),
               for (final e in statusEmojis)
                 GestureDetector(
-                  onTap: () => setState(() => _u = _u.copyWith(emojiStatus: e)),
+                  onTap: () => setState(() => _u = _u.copyWith(emojiStatus: e, clearStatusEmojiUrl: true)),
                   child: Container(width: 42, height: 42, alignment: Alignment.center, decoration: BoxDecoration(borderRadius: BorderRadius.circular(10), color: _u.emojiStatus == e ? p.accent.withValues(alpha: .15) : null), child: Text(e, style: const TextStyle(fontSize: 24))),
                 ),
             ]),
@@ -997,7 +1099,7 @@ Future<void> confirmSignOut(BuildContext context) async {
   );
   if (ok != true) return;
   nav.popUntil((r) => r.isFirst);
-  await Supabase.instance.client.auth.signOut();
+  await remsgSignOut();
 }
 
 /// Выбор цвета профиля: живое превью обложки и пресеты.

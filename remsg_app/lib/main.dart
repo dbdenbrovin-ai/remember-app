@@ -11,6 +11,7 @@ import 'messenger/backend.dart';
 import 'messenger/controller.dart';
 import 'messenger/messenger.dart';
 import 'messenger/settings.dart';
+import 'messenger/ui/device_gate.dart';
 import 'notifications.dart';
 import 'theme.dart';
 import 'widgets/common.dart';
@@ -104,14 +105,14 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
       if (!mounted) return;
       unawaited(context.storeRead.load());
       Reminders.instance.requestPermission();
-      if (MsController.hasInstance) unawaited(MsController.instance.start());
+      // мессенджер запускается внутри DeviceGate — после подтверждения устройства (REMsg 1.2.0)
     });
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // Вернулись в приложение — переподключаем realtime, если связь пропадала.
-    if (state == AppLifecycleState.resumed && _session != null && MsController.hasInstance) {
+    if (state == AppLifecycleState.resumed && _session != null && MsController.hasInstance && DeviceGate.trusted.value) {
       MsController.instance.onConnectivityRestored();
     }
   }
@@ -127,7 +128,9 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     return AnimatedSwitcher(
       duration: const Duration(milliseconds: 450),
-      child: _session == null ? const WelcomeScreen(key: ValueKey('w')) : const MessengerEntry(key: ValueKey('m')),
+      child: _session == null
+          ? const WelcomeScreen(key: ValueKey('w'))
+          : DeviceGate(key: ValueKey('gate-${_session!.user.id}'), userId: _session!.user.id, child: const MessengerEntry(key: ValueKey('m'))),
     );
   }
 }

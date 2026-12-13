@@ -10,7 +10,9 @@ import '../models.dart';
 import '../settings.dart';
 import '../theme.dart';
 import 'common.dart';
+import 'contact_sheet.dart' show showStatusEmojiPicker;
 import 'media.dart';
+import 'security_screens.dart';
 import 'profile.dart';
 import 'chat_list.dart' show ArchiveScreen;
 import 'shell.dart' show ContactsTab;
@@ -41,6 +43,9 @@ class SettingsTab extends StatelessWidget {
         (Icons.battery_charging_full_rounded, _orange, tr('Батарея и анимация', 'Battery and Animations'), () => const BatteryScreen()),
         (Icons.person_rounded, _red, tr('Мой аккаунт', 'My Account'), () => const ProfileEditScreen()),
         (Icons.help_rounded, _orange, tr('Возможности REMsg', 'REMsg Features'), () => const FeaturesScreen()),
+        (Icons.emoji_emotions_rounded, _orange, tr('Стикеры и эмодзи', 'Stickers and Emoji'), () => const StickerSettingsScreen()),
+        (Icons.quiz_rounded, _grey, tr('Контрольный вопрос', 'Security question'), () => const SecurityQuestionScreen()),
+        (Icons.devices_rounded, _blue, tr('Активные сеансы', 'Active sessions'), () => const SessionsScreen()),
       ];
 
   @override
@@ -79,6 +84,7 @@ class SettingsTab extends StatelessWidget {
                       }
                     },
                   ),
+                  _QuickAction(key: const ValueKey('qa-status'), icon: Icons.auto_awesome_outlined, title: tr('Изменить эмодзи-статус', 'Change emoji status'), color: accent, onTap: () => showStatusEmojiPicker(context)),
                   _QuickAction(key: const ValueKey('qa-photo'), icon: Icons.add_a_photo_outlined, title: tr('Изменить фото профиля', 'Change profile photo'), color: accent, onTap: () => _changePhoto(context)),
                   _QuickAction(key: const ValueKey('qa-appearance'), icon: Icons.wallpaper_outlined, title: tr('Оформление и обои', 'Appearance and wallpaper'), color: accent, onTap: () => go(const ChatSettingsScreen())),
                 ],
@@ -97,6 +103,7 @@ class SettingsTab extends StatelessWidget {
                 MsTile(icon: Icons.archive_rounded, iconColor: _indigo, title: tr('Архив', 'Archive'), value: ms.archivedChats.isEmpty ? null : '${ms.archivedChats.length}', onTap: () => go(const ArchiveScreen())),
                 MsTile(icon: Icons.people_alt_rounded, iconColor: _purple, title: tr('Контакты', 'Contacts'), onTap: () => go(const ContactsTab(standalone: true))),
                 MsTile(icon: Icons.folder_rounded, iconColor: _sky, title: tr('Папки чатов', 'Chat Folders'), value: '${ms.folders.length}', onTap: () => go(const FoldersScreen())),
+                MsTile(key: const ValueKey('settings-stickers'), icon: Icons.emoji_emotions_rounded, iconColor: _orange, title: tr('Стикеры и эмодзи', 'Stickers and Emoji'), onTap: () => go(const StickerSettingsScreen())),
               ],
             ),
             MsSection(
@@ -323,7 +330,7 @@ class _ProfileHero extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 12),
-              NameLine(name: me.name, verified: me.verified, emoji: me.emojiStatus, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: Colors.white)),
+              NameLine(name: me.name, verified: me.verified, emoji: me.emojiStatus, emojiUrl: me.statusEmojiUrl, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: Colors.white)),
               const SizedBox(height: 2),
               Text('@${me.username}', style: TextStyle(color: Colors.white.withValues(alpha: .85), fontSize: 15.5, fontWeight: FontWeight.w600)),
             ]),
@@ -527,8 +534,15 @@ class PrivacyScreen extends StatelessWidget {
               icon: Icons.devices_rounded,
               iconColor: tgBlue,
               title: tr('Активные сеансы', 'Active sessions'),
-              value: tr('этот', 'this one'),
-              onTap: () => context.msToast(tr('Сейчас активен только этот сеанс', 'Only this session is active')),
+              onTap: () => Navigator.of(context).push(msRoute(const SessionsScreen())),
+            ),
+            MsTile(
+              key: const ValueKey('privacy-security-question'),
+              icon: Icons.quiz_rounded,
+              iconColor: const Color(0xFFFF9500),
+              title: tr('Контрольный вопрос', 'Security question'),
+              subtitle: tr('Вход без кода, если нет других устройств', 'Sign in without a code if no other devices'),
+              onTap: () => Navigator.of(context).push(msRoute(const SecurityQuestionScreen())),
             ),
             MsTile(
               icon: Icons.block_rounded,

@@ -213,6 +213,9 @@ class DemoBackend implements MsBackend {
 
   @override
   Future<List<PublicChat>> findPublic(String q) async => [
+        for (final b in const [('remsg', 'REMsg', 'Официальный бот REMsg: коды входа и безопасность', '#3390EC'), ('stickers', 'Stickers', 'Свои стикерпаки и эмодзи-паки', '#FF9500')])
+          if (q.trim().replaceFirst('@', '').length >= 2 && (b.$1.startsWith(q.trim().replaceFirst('@', '').toLowerCase()) || b.$2.toLowerCase().startsWith(q.trim().replaceFirst('@', '').toLowerCase())))
+            PublicChat(id: _botChatId(b.$1) ?? 'bot-placeholder-${b.$1}', kind: ChatKind.bot, title: b.$2, description: b.$3, username: b.$1, avatarColor: b.$4, isVerified: true, botHandle: b.$1),
         for (final c in chats.values)
           if (c.isPublic && c.title.toLowerCase().contains(q.toLowerCase()))
             PublicChat(id: c.id, kind: c.kind, title: c.title, description: c.description, username: c.publicUsername, avatarUrl: c.avatarUrl, avatarColor: c.avatarColor, members: c.membersCount, isVerified: c.isVerified)
@@ -257,7 +260,7 @@ class DemoBackend implements MsBackend {
     final list = msgs.putIfAbsent(key, () => []);
     final dup = list.where((m) => m.clientId == d.clientId && d.clientId != null).firstOrNull;
     if (dup != null) return dup;
-    final saved = MsMessage(id: newId(), chatId: d.chatId, senderId: d.senderId, body: d.body, kind: d.kind, mediaUrl: d.mediaUrl, replyToId: d.replyToId, threadRootId: d.threadRootId, clientId: d.clientId, createdAt: DateTime.now());
+    final saved = MsMessage(id: newId(), chatId: d.chatId, senderId: d.senderId, body: d.body, kind: d.kind, mediaUrl: d.mediaUrl, mediaMeta: d.mediaMeta, replyToId: d.replyToId, threadRootId: d.threadRootId, clientId: d.clientId, createdAt: DateTime.now());
     list.add(saved);
     final c = chats[d.chatId];
     if (c != null && d.threadRootId == null) {
@@ -270,7 +273,7 @@ class DemoBackend implements MsBackend {
   }
 
   @override
-  Future<String> uploadMedia(String path, Uint8List bytes) async => 'memory:$path';
+  Future<String> uploadMedia(String path, Uint8List bytes, {String contentType = 'image/jpeg'}) async => 'memory:$path';
 
   @override
   Future<void> react(MsMessage m, String emoji, bool add) async {}
@@ -406,4 +409,207 @@ class DemoBackend implements MsBackend {
 
   @override
   void sendTyping(String chatId) {}
+
+  // ---------------------------------------------------------------- REMsg 1.2.0
+  @override
+  int schemaVersion = 4;
+
+  final contactMap = <String, MsContact>{};
+  final packList = <MsPack>[];
+  final botReplies = <String>[];
+
+  /// Ответ на вход с устройства: trusted | setup_security_question | code_required.
+  String deviceStatus = 'trusted';
+  String demoLoginCode = '12345';
+  String? securityQuestion;
+  String? _securityAnswer;
+  bool seedBots = false;
+  final revokedDevices = <String>[];
+  final touchedDevices = <String>[];
+
+  @override
+  Future<List<MsContact>> contacts() async => contactMap.values.toList();
+
+  @override
+  Future<MsContact> upsertContact(String userId, String firstName, String lastName) async {
+    if (firstName.trim().isEmpty) throw BackendError('first_name_required');
+    if (userId == uid) throw BackendError('bad_contact');
+    final c = MsContact(userId: userId, firstName: firstName.trim(), lastName: lastName.trim(), username: users[userId]?.username);
+    contactMap[userId] = c;
+    return c;
+  }
+
+  @override
+  Future<void> deleteContact(String userId) async => contactMap.remove(userId);
+
+  @override
+  Future<String> updateUsername(String username) async {
+    final u = username.trim().replaceFirst('@', '').toLowerCase();
+    final err = usernameError(u);
+    if (err == 'reserved' || u == 'mih' && demoNickname != 'mih') throw BackendError('username_reserved');
+    if (err != null) throw BackendError('username_invalid');
+    if (users.values.any((x) => x.id != uid && x.username.toLowerCase() == u)) throw BackendError('username_taken');
+    demoNickname = u;
+    final me = users['me'];
+    if (me != null) users['me'] = me.copyWith(username: u);
+    if (myProfile != null) myProfile = myProfile!.copyWith(username: u);
+    return u;
+  }
+
+  String? _botChatId(String handle) {
+    for (final c in chats.values) {
+      if (c.botHandle == handle) return c.id;
+    }
+    return null;
+  }
+
+  @override
+  Future<String> openBotChat(String handle) async {
+    final h = handle.replaceFirst('@', '').toLowerCase();
+    if (h != 'remsg' && h != 'stickers') throw BackendError('bot_not_found');
+    final existing = _botChatId(h);
+    if (existing != null) return existing;
+    final id = 'bot-$h';
+    final c = MsChat(id: id, kind: ChatKind.bot, title: h == 'remsg' ? 'REMsg' : 'Stickers', ownerId: 'me', isVerified: true, botHandle: h, avatarColor: h == 'remsg' ? '#3390EC' : '#FF9500');
+    chats[id] = c;
+    memberMap[id] = {'me': MemberInfo('me', MemberRole.member, DateTime.now())};
+    final welcome = h == 'remsg'
+        ? 'Привет! Я официальный бот REMsg. Сюда приходят коды для входа с новых устройств.'
+        : 'Привет! Я помогу создать свои стикеры и эмодзи.\n\n/newpack — новый стикерпак\n/newemojipack — новый эмодзи-пак\n/addsticker — добавить картинку\n/mypacks — мои паки\n/publish — опубликовать\n/delpack — удалить пак';
+    msgs[id] = [MsMessage(id: newId(), chatId: id, senderId: 'me', senderBot: h, body: welcome, createdAt: DateTime.now())];
+    c.lastPreview = welcome;
+    c.lastMessageAt = DateTime.now();
+    c.unread = 1;
+    return id;
+  }
+
+  @override
+  Future<void> ensureOfficialBots() async {
+    if (seedBots) await openBotChat('remsg');
+  }
+
+  /// Сообщение от бота (как будто сервер вставил строку с sender_bot) + реалтайм.
+  void botSay(String handle, String body, {Map<String, dynamic> meta = const {}}) {
+    final id = _botChatId(handle);
+    if (id == null) return;
+    final row = {
+      'id': newId(),
+      'conversation_id': id,
+      'sender_id': 'me',
+      'sender_bot': handle,
+      'body': body,
+      'kind': 'text',
+      'media_meta': meta,
+      'created_at': DateTime.now().toUtc().toIso8601String(),
+    };
+    msgs.putIfAbsent(id, () => []).add(MsMessage.fromRow(row));
+    _h?.onMessage(row, false);
+  }
+
+  @override
+  Future<void> botReply(String handle, String body, {Map<String, dynamic> meta = const {}}) async {
+    await openBotChat(handle);
+    final text = handle == 'remsg' ? 'Я присылаю только коды входа и уведомления безопасности 🔐' : body;
+    botReplies.add(text);
+    botSay(handle, text, meta: handle == 'remsg' ? const {} : (Map.of(meta)..remove('login_code')));
+  }
+
+  @override
+  Future<DeviceLoginResult> beginDeviceLogin(String deviceId, String deviceName, String platform) async {
+    if (deviceStatus == 'code_required') {
+      await openBotChat('remsg');
+      botSay('remsg', 'Код для входа в REMsg: $demoLoginCode', meta: {'login_code': demoLoginCode, 'device_name': deviceName});
+    }
+    return DeviceLoginResult(status: deviceStatus, hasSecurityQuestion: securityQuestion != null, securityQuestion: deviceStatus == 'code_required' || deviceStatus == 'question_required' ? securityQuestion : null);
+  }
+
+  @override
+  Future<DeviceLoginResult> verifyLoginCode(String deviceId, String code, String deviceName, String platform) async {
+    if (code.replaceAll(RegExp(r'\D'), '') != demoLoginCode) return const DeviceLoginResult(ok: false, status: 'error', error: 'invalid_code', attemptsLeft: 4);
+    deviceStatus = 'trusted';
+    return DeviceLoginResult(hasSecurityQuestion: securityQuestion != null);
+  }
+
+  @override
+  Future<DeviceLoginResult> verifySecurityQuestion(String deviceId, String answer, String deviceName, String platform) async {
+    String norm(String s) => s.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ').replaceAll('ё', 'е');
+    if (securityQuestion == null) return const DeviceLoginResult(ok: false, status: 'error', error: 'no_security_question');
+    if (norm(answer) != _securityAnswer) return const DeviceLoginResult(ok: false, status: 'error', error: 'wrong_answer', attemptsLeft: 4);
+    deviceStatus = 'trusted';
+    return const DeviceLoginResult(hasSecurityQuestion: true);
+  }
+
+  @override
+  Future<DeviceLoginResult> setSecurityQuestion(String question, String answer, String deviceId) async {
+    if (deviceStatus == 'code_required') return const DeviceLoginResult(ok: false, status: 'error', error: 'device_not_verified');
+    if (question.trim().length < 3) return const DeviceLoginResult(ok: false, status: 'error', error: 'question_too_short');
+    if (answer.trim().length < 2) return const DeviceLoginResult(ok: false, status: 'error', error: 'answer_too_short');
+    securityQuestion = question.trim();
+    _securityAnswer = answer.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ').replaceAll('ё', 'е');
+    deviceStatus = 'trusted';
+    return const DeviceLoginResult(hasSecurityQuestion: true);
+  }
+
+  /// Для тестов: задать контрольный вопрос напрямую.
+  void setDemoQuestion(String q, String a) {
+    securityQuestion = q;
+    _securityAnswer = a.trim().toLowerCase();
+  }
+
+  @override
+  Future<String?> mySecurityQuestion() async => securityQuestion;
+
+  @override
+  Future<void> touchDeviceSession(String deviceId, String deviceName, String platform) async => touchedDevices.add(deviceId);
+
+  @override
+  Future<void> revokeDeviceSession(String deviceId) async => revokedDevices.add(deviceId);
+
+  @override
+  Future<List<DeviceSessionInfo>> deviceSessions() async => [
+        DeviceSessionInfo(deviceId: 'this', name: 'REMsg на Android', platform: 'android', verified: true, lastSeen: DateTime.now()),
+        DeviceSessionInfo(deviceId: 'pc', name: 'REMsg Desktop', platform: 'windows', verified: true, lastSeen: DateTime.now().subtract(const Duration(hours: 3))),
+      ];
+
+  @override
+  Future<List<MsPack>> packs() async => List.of(packList);
+
+  @override
+  Future<MsPack> createPack(String kind, String title, String shortName, {bool isPublic = false}) async {
+    final s = shortName.trim().toLowerCase();
+    if (!RegExp(r'^[a-z0-9_]{3,32}$').hasMatch(s)) throw BackendError('short_name_invalid');
+    if (packList.any((p) => p.shortName == s)) throw BackendError('short_name_taken');
+    final p = MsPack(id: newId(), kind: kind, title: title.trim(), shortName: s, creatorId: 'me', isPublic: isPublic);
+    packList.add(p);
+    return p;
+  }
+
+  @override
+  Future<MsPackItem> addPackItem(String packId, String imageUrl, String emojiTag) async {
+    final i = packList.indexWhere((p) => p.id == packId);
+    if (i < 0) throw BackendError('forbidden');
+    final item = MsPackItem(id: newId(), imageUrl: imageUrl, emojiTag: emojiTag, packId: packId);
+    packList[i] = packList[i].copyWith(items: [...packList[i].items, item]);
+    return item;
+  }
+
+  @override
+  Future<void> setPackPublic(String packId, bool isPublic) async {
+    final i = packList.indexWhere((p) => p.id == packId);
+    if (i < 0) throw BackendError('forbidden');
+    if (isPublic && packList[i].items.isEmpty) throw BackendError('pack_empty');
+    packList[i] = packList[i].copyWith(isPublic: isPublic);
+  }
+
+  @override
+  Future<void> deletePack(String packId) async => packList.removeWhere((p) => p.id == packId);
+
+  @override
+  Future<void> setStatusEmoji({String? url, String? text}) async {
+    if (url != null && !packList.any((p) => p.isEmoji && p.items.any((i) => i.imageUrl == url))) throw BackendError('not_custom_emoji');
+    final m = myProfile;
+    if (m == null) return;
+    myProfile = url != null ? m.copyWith(statusEmojiUrl: url, clearEmojiStatus: true) : m.copyWith(emojiStatus: text, clearEmojiStatus: text == null, clearStatusEmojiUrl: true);
+    users['me'] = myProfile!;
+  }
 }

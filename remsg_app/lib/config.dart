@@ -8,5 +8,5 @@ class AppConfig {
   static const appName = 'REMsg';
   static const tagline = 'Быстро. Просто. По делу.';
   // Версия приложения задаётся в pubspec.yaml; здесь — для экрана «О REMsg».
-  static const version = '1.1.0';
+  static const version = '1.2.0';
 }

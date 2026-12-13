@@ -1,11 +1,12 @@
 // REMsg 2.0 — модели мессенджера.
 import 'package:material_ui/material_ui.dart';
 
-enum ChatKind { direct, group, channel }
+enum ChatKind { direct, group, channel, bot }
 
 ChatKind chatKindOf(String? s) => switch (s) {
       'group' => ChatKind.group,
       'channel' => ChatKind.channel,
+      'bot' => ChatKind.bot,
       _ => ChatKind.direct,
     };
 
@@ -62,7 +63,7 @@ class Privacy {
       groups: groups ?? this.groups);
 }
 
-/// Профиль в мессенджере. `username` — всегда ник из регистрации, не редактируется.
+/// Профиль в мессенджере. username — ник (profiles.nickname), с 1.2.0 его можно сменить.
 class MsUser {
   const MsUser({
     required this.id,
@@ -86,6 +87,7 @@ class MsUser {
     this.isContact = false,
     this.source = 'remember',
     this.privacy = const Privacy(),
+    this.statusEmojiUrl,
   });
   final String id, username, name;
   final bool verified;
@@ -98,6 +100,9 @@ class MsUser {
   final DateTime? lastSeen;
   final bool lastSeenHidden, hasMessenger, isContact;
   final Privacy privacy;
+
+  /// Эмодзи-статус из кастомного эмодзи-пака (картинка). Только эмодзи, не стикеры.
+  final String? statusEmojiUrl;
 
   bool get online => lastSeen != null && DateTime.now().difference(lastSeen!).inSeconds < 150;
 
@@ -129,6 +134,7 @@ class MsUser {
         lastSeenHidden: j['last_seen_hidden'] == true,
         hasMessenger: j['has_messenger'] != false,
         isContact: j['is_contact'] == true,
+        statusEmojiUrl: (j['status_emoji_url'] as String?)?.isNotEmpty == true ? j['status_emoji_url'] as String : null,
       );
 
   /// Строка для записи своей анкеты в remsg_profiles.
@@ -172,10 +178,13 @@ class MsUser {
     String? source,
     Privacy? privacy,
     bool? verified,
+    String? username,
+    String? statusEmojiUrl,
+    bool clearStatusEmojiUrl = false,
   }) =>
       MsUser(
         id: id,
-        username: username,
+        username: username ?? this.username,
         name: name ?? this.name,
         verified: verified ?? this.verified,
         avatarUrl: clearAvatar ? null : (avatarUrl ?? this.avatarUrl),
@@ -195,6 +204,7 @@ class MsUser {
         isContact: isContact,
         source: source ?? this.source,
         privacy: privacy ?? this.privacy,
+        statusEmojiUrl: clearStatusEmojiUrl ? null : (statusEmojiUrl ?? this.statusEmojiUrl),
       );
 }
 
@@ -225,6 +235,7 @@ class MsChat {
     this.peerId,
     this.peerLastReadAt,
     this.isVerified = false,
+    this.botHandle,
   })  : createdAt = createdAt ?? DateTime.now(),
         lastReadAt = lastReadAt ?? DateTime.now();
 
@@ -254,6 +265,10 @@ class MsChat {
 
   /// Галочка канала (выдаёт только @mih, хранится в remsg_conversations.is_verified).
   bool isVerified;
+
+  /// Официальный бот: 'remsg' (коды входа) или 'stickers' (стикерпаки).
+  final String? botHandle;
+  bool get isBot => kind == ChatKind.bot;
 
   bool get muted => mutedUntil != null && mutedUntil!.isAfter(DateTime.now());
   bool get pinned => pinnedAt != null;
@@ -287,6 +302,7 @@ class MsChat {
         peerId: j['peer_id']?.toString(),
         peerLastReadAt: parseTs(j['peer_last_read_at']),
         isVerified: j['is_verified'] == true,
+        botHandle: j['bot_handle'] as String?,
       );
 }
 
@@ -317,6 +333,7 @@ class MsMessage {
     this.state = SendState.sent,
     Map<String, Set<String>>? reactions,
     this.localBytes,
+    this.senderBot,
   }) : reactions = reactions ?? {};
 
   String id;
@@ -333,6 +350,12 @@ class MsMessage {
   final Map<String, Set<String>> reactions;
   /// Фото, которое ещё загружается (показываем сразу, до ответа сервера).
   List<int>? localBytes;
+
+  /// Сообщение от официального бота ('remsg' | 'stickers'): sender_id — сам пользователь.
+  final String? senderBot;
+  bool get fromBot => senderBot != null;
+  bool get isSticker => kind == 'sticker';
+  String? get loginCode => mediaMeta['login_code']?.toString();
 
   bool get isSystem => kind == 'system';
   bool get isDeleted => deletedAt != null;
@@ -357,6 +380,7 @@ class MsMessage {
         deletedAt: parseTs(j['deleted_at']),
         views: (j['views'] as num?)?.toInt() ?? 0,
         commentsCount: (j['comments_count'] as num?)?.toInt() ?? 0,
+        senderBot: j['sender_bot'] as String?,
       );
 
   void mergeFrom(MsMessage o) {
@@ -374,8 +398,9 @@ class MsMessage {
 
   String preview() {
     if (isDeleted) return 'Сообщение удалено';
-    if (isImage) return body.isEmpty ? '🖼 Фото' : '🖼 $body';
-    return body;
+    if (isImage) return body.isEmpty ? '🖼 Фото' : '🖼 ${plainCustomEmoji(body)}';
+    if (isSticker) return '${mediaMeta['emoji'] ?? ''} Стикер'.trim();
+    return plainCustomEmoji(body);
   }
 }
 
@@ -414,3 +439,82 @@ const peerNameColors = [
   Color(0xFF6EC9CB), Color(0xFF65AADD), Color(0xFFEE7AAE),
 ];
 Color peerColor(String id) => peerNameColors[id.hashCode.abs() % peerNameColors.length];
+
+// ------------------------------------------------------------------ REMsg 1.2.0
+
+/// Сохранённый контакт (как в Telegram): своё имя и фамилия для человека.
+class MsContact {
+  const MsContact({required this.userId, required this.firstName, this.lastName = '', this.username});
+  final String userId, firstName, lastName;
+  final String? username;
+  String get fullName => '$firstName $lastName'.trim();
+  factory MsContact.fromRow(Map<String, dynamic> j) => MsContact(
+        userId: j['contact_user_id'].toString(),
+        firstName: j['first_name']?.toString() ?? '',
+        lastName: j['last_name']?.toString() ?? '',
+        username: j['nickname']?.toString(),
+      );
+}
+
+/// Картинка из стикерпака или эмодзи-пака.
+class MsPackItem {
+  const MsPackItem({required this.id, required this.imageUrl, this.emojiTag = '', this.packId = ''});
+  final String id, imageUrl, emojiTag, packId;
+  factory MsPackItem.fromJson(Map<String, dynamic> j, [String packId = '']) => MsPackItem(
+        id: j['id'].toString(),
+        imageUrl: j['image_url']?.toString() ?? '',
+        emojiTag: j['emoji_tag']?.toString() ?? '',
+        packId: j['pack_id']?.toString() ?? packId,
+      );
+}
+
+/// Общедоступный стикерпак (kind = sticker) или пак кастомных эмодзи (kind = emoji).
+class MsPack {
+  const MsPack({required this.id, required this.kind, required this.title, required this.shortName, required this.creatorId, this.isPublic = true, this.items = const []});
+  final String id, kind, title, shortName, creatorId;
+  final bool isPublic;
+  final List<MsPackItem> items;
+  bool get isEmoji => kind == 'emoji';
+  bool get isSticker => kind == 'sticker';
+  factory MsPack.fromJson(Map<String, dynamic> j) {
+    final id = j['id'].toString();
+    return MsPack(
+      id: id,
+      kind: j['kind']?.toString() ?? 'sticker',
+      title: j['title']?.toString() ?? '',
+      shortName: j['short_name']?.toString() ?? '',
+      creatorId: j['creator_id']?.toString() ?? '',
+      isPublic: j['is_public'] != false,
+      items: [for (final i in (j['items'] as List? ?? const [])) MsPackItem.fromJson(Map<String, dynamic>.from(i as Map), id)],
+    );
+  }
+  MsPack copyWith({bool? isPublic, List<MsPackItem>? items, String? title}) =>
+      MsPack(id: id, kind: kind, title: title ?? this.title, shortName: shortName, creatorId: creatorId, isPublic: isPublic ?? this.isPublic, items: items ?? this.items);
+}
+
+/// Кастомный эмодзи внутри текста: [ce:<url>].
+final customEmojiRe = RegExp(r'\[ce:([^\]\s]+)\]');
+String customEmojiToken(String url) => '[ce:$url]';
+
+/// Текст без картинок-эмодзи (для превью и уведомлений).
+String plainCustomEmoji(String s) => s.contains('[ce:') ? s.replaceAll(customEmojiRe, '✨') : s;
+
+/// Сообщение только из 1–3 кастомных эмодзи — показываем крупно, без пузыря.
+bool isJumboCustomEmoji(String s) {
+  final t = s.trim();
+  if (!t.startsWith('[ce:')) return false;
+  final n = customEmojiRe.allMatches(t).length;
+  return n >= 1 && n <= 3 && t.replaceAll(customEmojiRe, '').trim().isEmpty;
+}
+
+/// Проверка нового @username так же, как на сервере: null — всё хорошо.
+String? usernameError(String raw) {
+  final u = raw.trim().replaceFirst('@', '').toLowerCase();
+  if (u.length < 3) return 'short';
+  if (u.length > 24) return 'long';
+  if (!RegExp(r'^[a-z0-9_]+$').hasMatch(u)) return 'chars';
+  if (reservedUsernames.contains(u)) return 'reserved';
+  return null;
+}
+
+const reservedUsernames = {'remsg', 'stickers', 'admin', 'support', 'system', 'bot'};

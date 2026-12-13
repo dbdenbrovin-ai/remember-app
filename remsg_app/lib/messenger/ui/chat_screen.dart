@@ -13,7 +13,10 @@ import '../settings.dart';
 import '../theme.dart';
 import '../translate.dart';
 import 'common.dart';
+import 'contact_sheet.dart';
 import 'emoji_panel.dart';
+import 'stickers_bot.dart';
+import 'stickers_ui.dart';
 import 'media.dart';
 import 'profile.dart';
 import 'settings_screens.dart' show WallpaperScreen;
@@ -31,7 +34,7 @@ class ChatScreen extends StatefulWidget {
 }
 
 class _ChatScreenState extends State<ChatScreen> {
-  final _text = TextEditingController();
+  final _text = CustomEmojiController();
   final _focus = FocusNode();
   final _scroll = ScrollController();
   MsMessage? _replyTo;
@@ -72,7 +75,7 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Future<void> _send() async {
-    final t = _text.text;
+    final t = _text.encodedText;
     if (t.trim().isEmpty) return;
     final editing = _editing;
     final reply = _replyTo;
@@ -92,9 +95,52 @@ class _ChatScreenState extends State<ChatScreen> {
     if (MsSettings.instance.animations) HapticFeedback.selectionClick();
     await _ms.send(widget.chatId, t, replyToId: reply?.id, threadRoot: _root);
     if (_scroll.hasClients) _scroll.animateTo(0, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
+    await _botAnswer(t);
+  }
+
+  /// Чат с официальным ботом: @Stickers разбирает команды, @remsg отвечает справкой.
+  Future<void> _botAnswer(String text) async {
+    final c = _ms.chats[widget.chatId];
+    if (c == null || !c.isBot) return;
+    try {
+      if (c.botHandle == 'stickers') {
+        await StickersBot.instance.onText(_ms, text);
+      } else {
+        await _ms.botReply(c.botHandle ?? 'remsg', '');
+      }
+    } catch (e) {
+      if (mounted) context.msToast(errorText(e));
+    }
+  }
+
+  Future<void> _botCommand(String cmd) async {
+    await _ms.send(widget.chatId, cmd);
+    await _botAnswer(cmd);
+  }
+
+  void _insertCustomEmoji(MsPackItem it) {
+    _text.value = insertAtCursor(_text.value, CustomEmojiController.charFor(it.imageUrl));
+    _ms.userTyping(widget.chatId);
+  }
+
+  Future<void> _sendSticker(MsPackItem it) async {
+    if (MsSettings.instance.animations) HapticFeedback.selectionClick();
+    await _ms.sendSticker(widget.chatId, it, threadRoot: _root);
+    if (_scroll.hasClients) _scroll.animateTo(0, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
   }
 
   Future<void> _attach() async {
+    final bot = _ms.chats[widget.chatId];
+    if (bot != null && bot.botHandle == 'stickers') {
+      final raw = await StickersBot.pickRaw();
+      if (raw == null || !mounted) return;
+      try {
+        await StickersBot.instance.onImage(_ms, raw);
+      } catch (e) {
+        if (mounted) context.msToast(errorText(e));
+      }
+      return;
+    }
     final r = await pickPhoto(context);
     if (r == null) return;
     final caption = _text.text;
@@ -127,11 +173,44 @@ class _ChatScreenState extends State<ChatScreen> {
   void _emojiBackspace() => _text.value = backspaceAtCursor(_text.value);
 
   void _openInfo(MsChat c) {
+    if (c.isBot) {
+      _botInfo(c);
+      return;
+    }
     if (c.kind == ChatKind.direct) {
       Navigator.of(context).push(msRoute(c.isSaved ? UserProfileScreen(userId: _ms.uid!) : UserProfileScreen(userId: c.peerId!, fromChat: true)));
     } else {
       Navigator.of(context).push(msRoute(ChatInfoScreen(chatId: c.id)));
     }
+  }
+
+  void _botInfo(MsChat c) {
+    final p = context.pal;
+    final stickers = c.botHandle == 'stickers';
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      backgroundColor: p.panel,
+      builder: (s) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            BotAvatar(handle: c.botHandle ?? 'remsg', size: 84),
+            const SizedBox(height: 12),
+            NameLine(name: _ms.titleOf(c), verified: true, bot: true, style: TextStyle(fontSize: 21, fontWeight: FontWeight.w900, color: p.ink)),
+            Text('@${stickers ? 'Stickers' : 'remsg'}', style: TextStyle(color: p.accent, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 12),
+            Text(
+              stickers
+                  ? tr('Создаёт стикерпаки и паки кастомных эмодзи. Стикеры отправляются в чат, эмодзи — в текст и в эмодзи-статус. Все опубликованные паки видят все.', 'Creates sticker and custom emoji packs.')
+                  : tr('Официальный бот REMsg. Присылает коды для входа на новых устройствах и уведомления безопасности. Никому не сообщайте коды.', 'Official REMsg bot: login codes and security alerts.'),
+              textAlign: TextAlign.center,
+              style: TextStyle(color: p.muted, height: 1.35),
+            ),
+          ]),
+        ),
+      ),
+    );
   }
 
   @override
@@ -248,7 +327,7 @@ class _ChatScreenState extends State<ChatScreen> {
   void _unpin(String chatId) => MsSettings.instance.update((x) => x.pinnedMessages.remove(chatId));
 
   void _pin(MsMessage m) {
-    final author = m.senderId == _ms.uid ? tr('Вы', 'You') : (_ms.user(m.senderId)?.name ?? '');
+    final author = _ms.isOutgoing(m) ? tr('Вы', 'You') : (_ms.user(m.senderId)?.name ?? '');
     MsSettings.instance.update((x) => x.pinnedMessages[widget.chatId] = {'id': m.id, 'text': m.preview(), 'author': author});
     context.msToast(tr('Сообщение закреплено', 'Message pinned'), icon: Icons.push_pin_rounded);
   }
@@ -288,6 +367,8 @@ class _ChatScreenState extends State<ChatScreen> {
       accentSub = true;
     } else if (c.isSaved) {
       sub = tr('сообщения для себя', 'notes to self');
+    } else if (c.isBot) {
+      sub = tr('бот', 'bot');
     } else if (c.kind == ChatKind.direct) {
       sub = presence(peer);
       accentSub = peer?.online ?? false;
@@ -300,6 +381,11 @@ class _ChatScreenState extends State<ChatScreen> {
     final menuItems = <PopupMenuEntry<String>>[
       PopupMenuItem(value: 'info', child: _MenuRow(Icons.info_outline_rounded, c.kind == ChatKind.direct ? tr('Профиль', 'Profile') : tr('Информация', 'Info'))),
       if (c.kind == ChatKind.direct && !c.isSaved) PopupMenuItem(value: 'call', child: _MenuRow(Icons.call_outlined, tr('Позвонить', 'Call'))),
+      if (c.kind == ChatKind.direct && !c.isSaved && c.peerId != null)
+        PopupMenuItem(
+          value: 'contact',
+          child: _MenuRow(ms.contactOf(c.peerId) == null ? Icons.person_add_alt_1_outlined : Icons.edit_outlined, ms.contactOf(c.peerId) == null ? tr('Добавить в контакты', 'Add to contacts') : tr('Изменить контакт', 'Edit contact')),
+        ),
       PopupMenuItem(value: 'mute', child: _MenuRow(c.muted ? Icons.volume_up_outlined : Icons.volume_off_outlined, c.muted ? tr('Включить звук', 'Unmute') : tr('Без звука', 'Mute'))),
       PopupMenuItem(value: 'pin', child: _MenuRow(Icons.push_pin_outlined, c.pinned ? tr('Открепить чат', 'Unpin chat') : tr('Закрепить чат', 'Pin chat'))),
       PopupMenuItem(value: 'tr', child: _MenuRow(Icons.translate_rounded, MsTranslate.instance.isChatOn(c.id) ? tr('Отменить перевод чата', 'Stop translating') : tr('Переводить чат', 'Translate chat'))),
@@ -313,6 +399,8 @@ class _ChatScreenState extends State<ChatScreen> {
           if (mounted) Navigator.of(context).push(msRoute(WallpaperScreen(chatId: c.id)));
         case 'info':
           _openInfo(c);
+        case 'contact':
+          if (c.peerId != null) await showContactSheet(context, c.peerId!);
         case 'call':
           context.msToast(tr('Звонки появятся в следующих версиях', 'Calls are coming soon'), icon: Icons.call_rounded);
         case 'pin':
@@ -344,6 +432,8 @@ class _ChatScreenState extends State<ChatScreen> {
                 name: title,
                 verified: _root == null && (((peer?.verified ?? false) && !c.isSaved) || c.isVerified),
                 emoji: _root == null ? peer?.emojiStatus : null,
+                emojiUrl: _root == null && !c.isSaved ? peer?.statusEmojiUrl : null,
+                bot: _root == null && c.isBot,
                 muted: c.muted,
                 style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800, color: p.ink, height: 1.15),
               ),
@@ -388,7 +478,7 @@ class _ChatScreenState extends State<ChatScreen> {
         out.add(_ServiceChip(dayChip(m.createdAt)));
       }
       final uf = _unreadFrom;
-      if (!unreadShown && uf != null && m.createdAt.isAfter(uf) && m.senderId != _ms.uid) {
+      if (!unreadShown && uf != null && m.createdAt.isAfter(uf) && !_ms.isOutgoing(m)) {
         unreadShown = true;
         out.add(const _UnreadDivider());
       }
@@ -402,6 +492,9 @@ class _ChatScreenState extends State<ChatScreen> {
           o != null &&
           !o.isSystem &&
           o.senderId == m.senderId &&
+          o.senderBot == m.senderBot &&
+          !o.isSticker &&
+          !m.isSticker &&
           o.createdAt.difference(m.createdAt).inMinutes.abs() < 5 &&
           DateTime(o.createdAt.year, o.createdAt.month, o.createdAt.day) == d;
       out.add(
@@ -426,7 +519,7 @@ class _ChatScreenState extends State<ChatScreen> {
               setState(() {
                 _editing = m;
                 _replyTo = null;
-                _text.text = m.body;
+                _text.setEncoded(m.body);
               });
               _focus.requestFocus();
             },
@@ -441,7 +534,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   /// Новые сообщения въезжают с пружиной; закреплённое получает ключ для прокрутки.
   Widget _wrapFresh(MsMessage m, Widget child) {
-    final out = m.senderId == _ms.uid;
+    final out = _ms.isOutgoing(m);
     final pin = _root == null ? MsSettings.instance.pinnedFor(widget.chatId) : null;
     final pinId = pin?['id'];
     var w = child;
@@ -507,6 +600,7 @@ class _ChatScreenState extends State<ChatScreen> {
                     ),
                   ),
           ),
+          if (c.botHandle == 'stickers' && banner == null && !hasText) StickersBotBar(onCommand: _botCommand),
           Padding(
             padding: const EdgeInsets.fromLTRB(10, 6, 10, 8),
             child: Row(
@@ -595,7 +689,7 @@ class _ChatScreenState extends State<ChatScreen> {
           if (_emojiOpen)
             ClipRRect(
               borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-              child: EmojiPanel(onEmoji: _insertEmoji, onBackspace: _emojiBackspace),
+              child: EmojiStickerPanel(onEmoji: _insertEmoji, onBackspace: _emojiBackspace, onCustomEmoji: _insertCustomEmoji, onSticker: _sendSticker),
             ),
         ],
       ),
@@ -841,7 +935,7 @@ class _MessageBubbleState extends State<MessageBubble> {
     final m = widget.message;
     final c = widget.chat;
     final post = c.kind == ChatKind.channel && m.threadRootId == null;
-    final out = m.senderId == ms.uid && !post;
+    final out = ms.isOutgoing(m) && !post;
     final showName = (c.kind == ChatKind.group || (widget.inThread && !widget.isRootPreview) || post) && !out && widget.firstInGroup;
     final showAvatar = c.kind == ChatKind.group && !out || (widget.inThread && !out && !widget.isRootPreview);
     final sender = ms.user(m.senderId);
@@ -852,7 +946,8 @@ class _MessageBubbleState extends State<MessageBubble> {
     final bg = out ? p.bubbleOut : p.bubbleIn;
     final ink = out ? p.outInk : p.inInk;
     final meta = out ? p.outMeta : p.inMeta;
-    final big = s.largeEmoji && m.kind == 'text' && !m.isDeleted && isJumboEmoji(m.body);
+    final hasCe = m.kind == 'text' && !m.isDeleted && m.body.contains('[ce:');
+    final big = s.largeEmoji && m.kind == 'text' && !m.isDeleted && (isJumboEmoji(m.body) || (hasCe && isJumboCustomEmoji(m.body)));
     final state = ms.stateOf(m);
 
     Widget timeRowOf(Color meta) => Row(
@@ -877,8 +972,18 @@ class _MessageBubbleState extends State<MessageBubble> {
         tr('Сообщение удалено', 'Message deleted'),
         style: TextStyle(fontStyle: FontStyle.italic, color: meta, fontSize: s.textSize - 1),
       );
+    } else if (big && hasCe) {
+      content = Padding(padding: const EdgeInsets.only(bottom: 22), child: JumboCustomEmoji(m.body));
     } else if (big) {
       content = Text(m.body, style: TextStyle(fontSize: emojiCount(m.body) <= 3 ? 56 : 40));
+    } else if (hasCe) {
+      content = Text.rich(
+        TextSpan(children: [
+          ...customEmojiSpans(m.body, size: (s.textSize * 1.35).clamp(20.0, 26.0)),
+          WidgetSpan(child: SizedBox(width: out ? 64 : (post && m.views > 0 ? 100 : 44), height: 10)),
+        ]),
+        style: TextStyle(fontSize: s.textSize, color: ink, height: 1.3),
+      );
     } else {
       content = Text.rich(
         TextSpan(
@@ -980,6 +1085,7 @@ class _MessageBubbleState extends State<MessageBubble> {
                       ],
                     ),
                   if (!imageOnly) _TranslationFoot(message: m, ink: ink, meta: meta, size: s.textSize),
+                  if (m.fromBot && m.loginCode != null && !m.isDeleted) _CopyCodeButton(code: m.loginCode!, color: p.accent),
                   if (m.reactionList.isNotEmpty)
                     Padding(
                       padding: const EdgeInsets.only(top: 6, bottom: 2),
@@ -993,13 +1099,23 @@ class _MessageBubbleState extends State<MessageBubble> {
       ),
     );
 
-    if (glassIn) {
+    if (m.isSticker && !m.isDeleted && m.mediaUrl != null) {
+      bubble = Column(
+        crossAxisAlignment: out ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (reply != null) ConstrainedBox(constraints: BoxConstraints(maxWidth: maxW * .7), child: _ReplyQuote(reply, out: false)),
+          StickerView(key: ValueKey('sticker-msg-${m.id}'), url: m.mediaUrl!, time: timeRowOf(Colors.white)),
+          if (m.reactionList.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: _Reactions(m, out: out)),
+        ],
+      );
+    } else if (glassIn) {
       bubble = ClipRRect(
         borderRadius: radius,
         child: BackdropFilter.grouped(filter: ui.ImageFilter.blur(sigmaX: 14, sigmaY: 14), child: bubble),
       );
     }
-    if (tail) {
+    if (tail && !m.isSticker) {
       bubble = Stack(
         clipBehavior: Clip.none,
         children: [
@@ -1084,7 +1200,7 @@ class _MessageBubbleState extends State<MessageBubble> {
     final ms = context.msRead;
     final m = widget.message;
     final p = context.pal;
-    final mine = m.senderId == ms.uid;
+    final mine = ms.isOutgoing(m);
     final canDelete = mine || widget.chat.role.canManage;
     HapticFeedback.mediumImpact();
     final choice = await showModalBottomSheet<String>(
@@ -1514,4 +1630,36 @@ class _TranslationFoot extends StatelessWidget {
       },
     );
   }
+}
+
+
+/// Кнопка «Скопировать код» под сообщением с кодом входа от @remsg.
+class _CopyCodeButton extends StatelessWidget {
+  const _CopyCodeButton({required this.code, required this.color});
+  final String code;
+  final Color color;
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(top: 8, bottom: 2),
+        child: PressScale(
+          key: const ValueKey('copy-login-code'),
+          scale: .95,
+          onTap: () async {
+            await Clipboard.setData(ClipboardData(text: code));
+            HapticFeedback.lightImpact();
+            if (context.mounted) context.msToast(tr('Код скопирован', 'Code copied'), icon: Icons.copy_rounded);
+          },
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+            decoration: BoxDecoration(color: color.withValues(alpha: .14), borderRadius: BorderRadius.circular(14)),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(Icons.copy_rounded, size: 17, color: color),
+              const SizedBox(width: 8),
+              Text(tr('Скопировать код', 'Copy code'), style: TextStyle(color: color, fontWeight: FontWeight.w800, fontSize: 14)),
+              const SizedBox(width: 8),
+              Text(code, style: TextStyle(color: color, fontWeight: FontWeight.w900, fontSize: 15, letterSpacing: 2, fontFeatures: const [FontFeature.tabularFigures()])),
+            ]),
+          ),
+        ),
+      );
 }

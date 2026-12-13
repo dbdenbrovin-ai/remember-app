@@ -7,7 +7,7 @@ import '../models.dart';
 import 'chat_list.dart';
 import 'chat_screen.dart';
 import 'common.dart';
-import 'create.dart';
+import 'contact_sheet.dart';
 import 'profile.dart';
 import 'settings_screens.dart';
 
@@ -136,12 +136,16 @@ class _ContactsTabState extends State<ContactsTab> {
     final friends = [
       for (final f in context.store.friends) ms.users[f.id] ?? MsUser(id: f.id, username: f.nickname, name: f.displayName, verified: f.verified, avatarUrl: f.avatarUrl, avatarColor: f.avatarColor, isContact: true)
     ]..sort((a, b) => (b.lastSeen ?? DateTime(2000)).compareTo(a.lastSeen ?? DateTime(2000)));
-    final list = _found ?? friends;
+    // сохранённые контакты (своё имя) — сверху по алфавиту, затем друзья из Remember
+    final saved = ms.contactUsers;
+    final savedIds = {for (final u in saved) u.id};
+    final mine = [...saved, for (final f in friends) if (!savedIds.contains(f.id)) f];
+    final list = _found ?? mine;
     return Scaffold(
       backgroundColor: p.bg,
       extendBodyBehindAppBar: true,
       appBar: TabHeader(title: tr('Контакты', 'Contacts'), leading: widget.standalone ? GlassIconButton(icon: Icons.arrow_back_ios_new_rounded, tooltip: tr('Назад', 'Back'), onTap: () => Navigator.maybePop(context)) : null, actions: [
-        GlassIconButton(icon: Icons.person_add_alt_1_rounded, tooltip: tr('Новый контакт', 'Add contact'), onTap: () => Navigator.of(context).push(msRoute(const NewMessageScreen()))),
+        GlassIconButton(key: const ValueKey('contacts-add'), icon: Icons.add_rounded, tooltip: tr('Новый контакт', 'Add contact'), onTap: () => showAddContactByUsername(context)),
       ]),
       body: ListView(children: [
         Padding(
@@ -151,9 +155,16 @@ class _ContactsTabState extends State<ContactsTab> {
         if (_found == null)
           MsTile(icon: Icons.group_add_rounded, iconColor: const Color(0xFF4FAE4E), title: tr('Пригласить друзей', 'Invite friends'), subtitle: tr('Поделитесь своим @username', 'Share your @username'), onTap: () => context.msToast(ms.me == null ? tr('Друзья найдут вас по @username через поиск', 'Friends can find you by @username in search') : tr('Ваш username: @${ms.me!.username} — друзья найдут вас через поиск', 'Your username: @${ms.me!.username} — friends can find you in search'))),
         if (_loading) LinearProgressIndicator(minHeight: 2, color: p.accent),
-        if (_found == null && friends.isNotEmpty)
+        if (_found == null && mine.isNotEmpty)
           Padding(padding: const EdgeInsets.fromLTRB(16, 14, 16, 6), child: Text(tr('Мои контакты', 'My contacts'), style: TextStyle(fontWeight: FontWeight.w800, color: p.muted, fontSize: 13.5))),
-        for (final u in list) UserRow(u, onTap: () => openUser(context, u.id)),
+        for (final u in list)
+          UserRow(
+            u,
+            key: ValueKey('contact-row-${u.id}'),
+            onTap: () => openUser(context, u.id),
+            onLongPress: u.id == ms.uid ? null : () => showContactSheet(context, u.id),
+            trailing: ms.contactOf(u.id) != null && _found != null ? Icon(Icons.person_rounded, size: 18, color: p.muted) : null,
+          ),
         if (list.isEmpty && !_loading)
           Padding(
             padding: const EdgeInsets.all(40),
@@ -167,9 +178,9 @@ class _ContactsTabState extends State<ContactsTab> {
 }
 
 class UserRow extends StatelessWidget {
-  const UserRow(this.u, {super.key, this.onTap, this.trailing, this.subtitle});
+  const UserRow(this.u, {super.key, this.onTap, this.trailing, this.subtitle, this.onLongPress});
   final MsUser u;
-  final VoidCallback? onTap;
+  final VoidCallback? onTap, onLongPress;
   final Widget? trailing;
   final String? subtitle;
   @override
@@ -178,6 +189,7 @@ class UserRow extends StatelessWidget {
     final sub = subtitle ?? presence(u);
     return InkWell(
       onTap: onTap,
+      onLongPress: onLongPress,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
         child: Row(children: [
@@ -185,7 +197,7 @@ class UserRow extends StatelessWidget {
           const SizedBox(width: 13),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              NameLine(name: u.name, verified: u.verified, emoji: u.emojiStatus, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: p.ink)),
+              NameLine(name: u.name, verified: u.verified, emoji: u.emojiStatus, emojiUrl: u.statusEmojiUrl, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: p.ink)),
               const SizedBox(height: 2),
               Text(sub, style: TextStyle(fontSize: 14, color: u.online && subtitle == null ? p.online : p.muted)),
             ]),

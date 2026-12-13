@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../device_identity.dart';
 import '../models.dart' show newId;
 import 'backend.dart';
 import 'models.dart';
@@ -46,6 +47,12 @@ class MsController extends ChangeNotifier with WidgetsBindingObserver {
   List<MsFolder> folders = [];
   final typing = <String, Map<String, DateTime>>{};
   final groupReads = <String, DateTime>{}; // чат → максимум last_read_at других участников
+  /// Сохранённые контакты: userId → своё имя/фамилия (перекрывает имя везде).
+  final contacts = <String, MsContact>{};
+  final _rawUsers = <String, MsUser>{};
+  /// Общедоступные стикерпаки и эмодзи-паки (+ свои черновики).
+  List<MsPack> packs = [];
+  bool packsLoaded = false;
   bool realtimeConnected = false;
   bool foreground = true;
   String? openChatKey;
@@ -83,7 +90,11 @@ class MsController extends ChangeNotifier with WidgetsBindingObserver {
 
   MsUser? peerOf(MsChat c) => c.kind == ChatKind.direct ? user(c.peerId ?? uid) : null;
 
+  /// Своё ли сообщение: сообщения ботов хранятся с sender_id = мы, но это входящие.
+  bool isOutgoing(MsMessage m) => m.senderId == uid && m.senderBot == null;
+
   String titleOf(MsChat c) {
+    if (c.kind == ChatKind.bot) return c.title.isNotEmpty ? c.title : (c.botHandle == 'stickers' ? 'Stickers' : 'REMsg');
     if (c.kind != ChatKind.direct) return c.title;
     if (c.isSaved) return MsSettings.instance.language == 'en' ? 'Saved Messages' : 'Избранное';
     return peerOf(c)?.name ?? '…';
@@ -134,7 +145,10 @@ class MsController extends ChangeNotifier with WidgetsBindingObserver {
       onConversation: _onConversationRow,
       onStatus: _onRealtimeStatus,
     ));
-    await Future.wait([refreshChats(), _loadFolders()]);
+    await Future.wait([refreshChats(), _loadFolders(), loadContacts()]);
+    unawaited(loadPacks());
+    unawaited(_touchDevice());
+    unawaited(_ensureBots());
     unawaited(backend.touchPresence());
     _presenceTimer?.cancel();
     _presenceTimer = Timer.periodic(const Duration(seconds: 60), (_) {
@@ -160,6 +174,10 @@ class MsController extends ChangeNotifier with WidgetsBindingObserver {
     me = null;
     chats.clear();
     users.clear();
+    contacts.clear();
+    _rawUsers.clear();
+    packs = [];
+    packsLoaded = false;
     _messages.clear();
     _hasMore.clear();
     folders = [];
@@ -174,6 +192,7 @@ class MsController extends ChangeNotifier with WidgetsBindingObserver {
       unawaited(refreshChats());
       unawaited(flushOutbox());
       unawaited(backend.touchPresence());
+      unawaited(_touchDevice());
       final open = openChatKey;
       if (open != null && !open.startsWith('thread:')) markRead(open);
     }
@@ -251,7 +270,12 @@ class MsController extends ChangeNotifier with WidgetsBindingObserver {
     try {
       final list = await backend.profiles(need);
       for (final u in list) {
-        users[u.id] = u.id == uid && me != null ? me!.copyWith(verified: u.verified) : u;
+        if (u.id == uid && me != null) {
+          users[u.id] = me!.copyWith(verified: u.verified);
+        } else {
+          _rawUsers[u.id] = u;
+          users[u.id] = _withContact(u);
+        }
       }
       notifyListeners();
     } catch (e) {
@@ -734,7 +758,7 @@ class MsController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   SendState stateOf(MsMessage m) {
-    if (m.senderId != uid) return SendState.sent;
+    if (!isOutgoing(m)) return SendState.sent;
     if (m.state == SendState.pending || m.state == SendState.failed) return m.state;
     final c = chats[m.chatId];
     if (c == null) return SendState.sent;
@@ -785,9 +809,9 @@ class MsController extends ChangeNotifier with WidgetsBindingObserver {
     }
     c.lastMessageAt = m.createdAt;
     c.lastPreview = m.preview();
-    c.lastSenderId = m.senderId;
+    c.lastSenderId = m.fromBot ? null : m.senderId;
     c.lastMessageId = m.id;
-    if (m.senderId != uid && !m.isSystem) {
+    if (!isOutgoing(m) && !m.isSystem) {
       final viewing = openChatKey == m.chatId && foreground;
       if (viewing) {
         markRead(m.chatId);
@@ -803,10 +827,10 @@ class MsController extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> _notify(MsChat c, MsMessage m) async {
     final s = MsSettings.instance;
     if (c.muted) return;
-    final enabled = switch (c.kind) { ChatKind.direct => s.notifyPrivate, ChatKind.group => s.notifyGroups, ChatKind.channel => s.notifyChannels };
+    final enabled = switch (c.kind) { ChatKind.direct || ChatKind.bot => s.notifyPrivate, ChatKind.group => s.notifyGroups, ChatKind.channel => s.notifyChannels };
     if (!enabled) return;
-    await ensureUsers([m.senderId]);
-    final sender = user(m.senderId);
+    if (!m.fromBot) await ensureUsers([m.senderId]);
+    final sender = m.fromBot ? null : user(m.senderId);
     final text = s.notifyPreview ? m.preview() : (s.language == 'en' ? 'New message' : 'Новое сообщение');
     if (foreground) {
       if (s.inAppBanner) _banners.add(MsBannerEvent(chat: c, sender: sender, text: text));
@@ -878,6 +902,204 @@ class MsController extends ChangeNotifier with WidgetsBindingObserver {
     c.publicUsername = row['public_username'] as String?;
     c.commentsEnabled = row['comments_enabled'] != false;
     if (row.containsKey('is_verified')) c.isVerified = row['is_verified'] == true;
+    notifyListeners();
+  }
+
+
+  // ------------------------------------------------------------------ REMsg 1.2.0: контакты
+  MsUser _withContact(MsUser u) {
+    final c = contacts[u.id];
+    return c == null || c.fullName.isEmpty ? u : u.copyWith(name: c.fullName);
+  }
+
+  /// Имя, которое человек указал сам (без нашего имени контакта).
+  String originalName(String userId) => _rawUsers[userId]?.name ?? users[userId]?.name ?? '';
+
+  MsContact? contactOf(String? userId) => userId == null ? null : contacts[userId];
+
+  void _reapplyContact(String userId) {
+    final raw = _rawUsers[userId] ?? users[userId];
+    if (raw == null || userId == uid) return;
+    _rawUsers[userId] = raw;
+    users[userId] = _withContact(raw);
+  }
+
+  Future<void> loadContacts() async {
+    try {
+      final list = await backend.contacts();
+      contacts
+        ..clear()
+        ..addEntries(list.map((c) => MapEntry(c.userId, c)));
+      for (final id in [...users.keys]) {
+        _reapplyContact(id);
+      }
+      await ensureUsers(list.map((c) => c.userId));
+      notifyListeners();
+    } catch (e) {
+      debugPrint('remsg contacts: $e');
+    }
+  }
+
+  /// Добавить/изменить контакт: своё «Имя Фамилия» сразу видно в списке чатов, шапке и контактах.
+  Future<void> saveContact(String userId, String firstName, [String lastName = '']) async {
+    final c = await backend.upsertContact(userId, firstName.trim(), lastName.trim());
+    contacts[userId] = c;
+    _reapplyContact(userId);
+    if (!users.containsKey(userId)) await ensureUsers([userId]);
+    notifyListeners();
+  }
+
+  Future<void> deleteContact(String userId) async {
+    final prev = contacts.remove(userId);
+    _reapplyContact(userId);
+    notifyListeners();
+    try {
+      await backend.deleteContact(userId);
+    } catch (e) {
+      if (prev != null) contacts[userId] = prev;
+      _reapplyContact(userId);
+      notifyListeners();
+      rethrow;
+    }
+  }
+
+  /// Контакты по алфавиту (своё имя).
+  List<MsUser> get contactUsers {
+    final l = [for (final id in contacts.keys) ?users[id]]..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    return l;
+  }
+
+  // ------------------------------------------------------------------ REMsg 1.2.0: @username
+  Future<String> updateUsername(String username) async {
+    final u = await backend.updateUsername(username.trim().replaceFirst('@', '').toLowerCase());
+    final m = me;
+    if (m != null) {
+      me = m.copyWith(username: u);
+      users[m.id] = me!;
+    }
+    final a = account;
+    if (a != null) account = AccountBasics(id: a.id, nickname: u, displayName: a.displayName, avatarUrl: a.avatarUrl, avatarColor: a.avatarColor, verified: a.verified);
+    notifyListeners();
+    return u;
+  }
+
+  // ------------------------------------------------------------------ REMsg 1.2.0: боты
+  MsChat? botChat(String handle) => chats.values.where((c) => c.botHandle == handle).firstOrNull;
+
+  Future<String> openBotChat(String handle) async {
+    final id = await backend.openBotChat(handle);
+    if (!chats.containsKey(id)) await refreshChats();
+    return id;
+  }
+
+  Future<void> botReply(String handle, String body, {Map<String, dynamic> meta = const {}}) async {
+    if (botChat(handle) == null) await openBotChat(handle);
+    await backend.botReply(handle, body, meta: meta);
+  }
+
+  Future<void> _ensureBots() async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      final key = 'remsg_bots_v1_${uid ?? ''}';
+      if (p.getBool(key) == true) return;
+      await backend.ensureOfficialBots();
+      if (backend.schemaVersion >= 4) await p.setBool(key, true);
+      await refreshChats();
+    } catch (e) {
+      debugPrint('remsg bots: $e');
+    }
+  }
+
+  Future<void> _touchDevice() async {
+    try {
+      final d = await DeviceIdentity.load();
+      await backend.touchDeviceSession(d.id, d.name, d.platform);
+    } catch (_) {}
+  }
+
+  // ------------------------------------------------------------------ REMsg 1.2.0: стикеры и эмодзи
+  List<MsPack> get stickerPacks => [for (final p in packs) if (p.isSticker && p.items.isNotEmpty) p];
+  List<MsPack> get emojiPacks => [for (final p in packs) if (p.isEmoji && p.items.isNotEmpty) p];
+  List<MsPack> get myPacks => [for (final p in packs) if (p.creatorId == uid) p];
+
+  Future<void> loadPacks() async {
+    try {
+      packs = await backend.packs();
+      packsLoaded = true;
+      notifyListeners();
+    } catch (e) {
+      debugPrint('remsg packs: $e');
+    }
+  }
+
+  void _putPack(MsPack p) {
+    final i = packs.indexWhere((x) => x.id == p.id);
+    if (i < 0) {
+      packs = [...packs, p];
+    } else {
+      packs = [...packs]..[i] = p;
+    }
+    notifyListeners();
+  }
+
+  Future<MsPack> createPack({required bool emoji, required String title, required String shortName}) async {
+    final p = await backend.createPack(emoji ? 'emoji' : 'sticker', title, shortName);
+    _putPack(p);
+    return p;
+  }
+
+  /// Загрузить картинку (PNG с прозрачностью) и добавить в пак.
+  Future<MsPackItem> addPackImage(MsPack pack, Uint8List png, String emojiTag) async {
+    final url = await backend.uploadMedia('u/$uid/packs/${pack.id}/${newId()}.png', png, contentType: 'image/png');
+    final item = await backend.addPackItem(pack.id, url, emojiTag);
+    final cur = packs.where((p) => p.id == pack.id).firstOrNull ?? pack;
+    _putPack(cur.copyWith(items: [...cur.items, item]));
+    return item;
+  }
+
+  Future<void> setPackPublic(MsPack pack, bool value) async {
+    await backend.setPackPublic(pack.id, value);
+    final cur = packs.where((p) => p.id == pack.id).firstOrNull ?? pack;
+    _putPack(cur.copyWith(isPublic: value));
+  }
+
+  Future<void> deletePack(MsPack pack) async {
+    await backend.deletePack(pack.id);
+    packs = [for (final p in packs) if (p.id != pack.id) p];
+    final m = me;
+    if (m?.statusEmojiUrl != null && pack.items.any((i) => i.imageUrl == m!.statusEmojiUrl)) {
+      me = m!.copyWith(clearStatusEmojiUrl: true);
+      users[m.id] = me!;
+    }
+    notifyListeners();
+  }
+
+  /// Отправить стикер: большая картинка без пузыря.
+  Future<void> sendSticker(String chatId, MsPackItem item, {String? threadRoot}) async {
+    final m = MsMessage(
+      id: 'local-${newId()}',
+      chatId: chatId,
+      senderId: uid!,
+      kind: 'sticker',
+      mediaUrl: item.imageUrl,
+      mediaMeta: {'emoji': item.emojiTag, 'pack_id': item.packId, 'item_id': item.id},
+      threadRootId: threadRoot,
+      clientId: newId(),
+      createdAt: DateTime.now(),
+      state: SendState.pending,
+    );
+    _addLocal(m);
+    await _persistOutbox();
+    await _deliver(m);
+  }
+
+  /// Эмодзи-статус: только кастомные ЭМОДЗИ (не стикеры) или обычный эмодзи.
+  Future<void> setStatusEmoji({String? url, String? text}) async {
+    final m = me;
+    if (m == null) return;
+    await backend.setStatusEmoji(url: url, text: text);
+    me = url != null ? m.copyWith(statusEmojiUrl: url, clearEmojiStatus: true) : m.copyWith(emojiStatus: text, clearEmojiStatus: text == null, clearStatusEmojiUrl: true);
+    users[m.id] = me!;
     notifyListeners();
   }
 

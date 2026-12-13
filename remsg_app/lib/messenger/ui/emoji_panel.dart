@@ -2,6 +2,7 @@
 // прокручиваемая сетка, кнопка «стереть».
 import 'package:material_ui/material_ui.dart';
 
+import '../models.dart' show MsPack, MsPackItem;
 import 'common.dart';
 
 class EmojiCategory {
@@ -67,8 +68,11 @@ TextEditingValue backspaceAtCursor(TextEditingValue v) {
 }
 
 class EmojiPanel extends StatefulWidget {
-  const EmojiPanel({super.key, required this.onEmoji, required this.onBackspace, this.height = 290});
+  const EmojiPanel({super.key, required this.onEmoji, required this.onBackspace, this.height = 290, this.packs = const [], this.onCustomEmoji});
   final ValueChanged<String> onEmoji;
+  /// Общедоступные эмодзи-паки людей: отдельные вкладки после ванильных категорий.
+  final List<MsPack> packs;
+  final ValueChanged<MsPackItem>? onCustomEmoji;
   final VoidCallback onBackspace;
   final double height;
   @override
@@ -85,7 +89,13 @@ class _EmojiPanelState extends State<EmojiPanel> {
     super.dispose();
   }
 
+  MsPack? get _pack {
+    final i = _tab - 1 - kEmojiCategories.length;
+    return i >= 0 && i < widget.packs.length ? widget.packs[i] : null;
+  }
+
   List<String> get _items {
+    if (_pack != null) return const [];
     if (_tab == 0) return recentEmojis.isEmpty ? kEmojiCategories.first.emojis.take(24).toList() : recentEmojis;
     return kEmojiCategories[_tab - 1].emojis;
   }
@@ -93,14 +103,45 @@ class _EmojiPanelState extends State<EmojiPanel> {
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
+    if (_tab > kEmojiCategories.length + widget.packs.length) _tab = 0;
     final items = _items;
+    final pack = _pack;
     final icons = <IconData>[Icons.access_time_rounded, for (final c in kEmojiCategories) c.icon];
+    final tabCount = icons.length + widget.packs.length;
     return Container(
       key: const ValueKey('emoji-panel'),
       height: widget.height,
       color: p.panel,
       child: Column(children: [
         Divider(height: 1, color: p.separator),
+        if (pack != null)
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
+                child: Text(pack.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: p.muted)),
+              ),
+              Expanded(
+                child: GridView.builder(
+                  key: ValueKey('emoji-pack-grid-${pack.id}'),
+                  controller: _scroll,
+                  padding: const EdgeInsets.all(6),
+                  gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent: 46, mainAxisSpacing: 2, crossAxisSpacing: 2),
+                  itemCount: pack.items.length,
+                  itemBuilder: (context, i) {
+                    final it = pack.items[i];
+                    return InkWell(
+                      key: ValueKey('custom-emoji-${it.id}'),
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: () => widget.onCustomEmoji?.call(it),
+                      child: Center(child: CustomEmojiImage(it.imageUrl, size: 32)),
+                    );
+                  },
+                ),
+              ),
+            ]),
+          )
+        else
         Expanded(
           child: GridView.builder(
             controller: _scroll,
@@ -127,9 +168,23 @@ class _EmojiPanelState extends State<EmojiPanel> {
           child: Row(children: [
             Expanded(
               child: ListView.builder(
+                key: const ValueKey('emoji-tabs'),
                 scrollDirection: Axis.horizontal,
-                itemCount: icons.length,
-                itemBuilder: (context, i) => IconButton(
+                itemCount: tabCount,
+                itemBuilder: (context, i) => i >= icons.length
+                    ? IconButton(
+                        key: ValueKey('emoji-pack-tab-${i - icons.length}'),
+                        tooltip: widget.packs[i - icons.length].title,
+                        icon: Opacity(
+                          opacity: i == _tab ? 1 : .6,
+                          child: widget.packs[i - icons.length].items.isEmpty ? Icon(Icons.auto_awesome_rounded, size: 22, color: p.muted) : CustomEmojiImage(widget.packs[i - icons.length].items.first.imageUrl, size: 24),
+                        ),
+                        onPressed: () {
+                          setState(() => _tab = i);
+                          if (_scroll.hasClients) _scroll.jumpTo(0);
+                        },
+                      )
+                    : IconButton(
                   key: ValueKey('emoji-tab-$i'),
                   tooltip: i == 0 ? tr('Недавние', 'Recent') : tr(kEmojiCategories[i - 1].titleRu, kEmojiCategories[i - 1].titleEn),
                   icon: Icon(icons[i], size: 22, color: i == _tab ? p.accent : p.muted),

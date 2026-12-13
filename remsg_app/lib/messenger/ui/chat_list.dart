@@ -365,6 +365,8 @@ class ChatTile extends StatelessWidget {
                             name: title,
                             verified: (peer?.verified == true && !c.isSaved) || c.isVerified,
                             emoji: c.kind == ChatKind.direct && !c.isSaved ? peer?.emojiStatus : null,
+                            emojiUrl: c.kind == ChatKind.direct && !c.isSaved ? peer?.statusEmojiUrl : null,
+                            bot: c.isBot,
                             muted: c.muted,
                             icon: c.kind == ChatKind.channel ? Icons.campaign_rounded : (c.kind == ChatKind.group ? Icons.group_rounded : null),
                             style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700, color: p.ink),
@@ -530,6 +532,23 @@ class _PublicRow extends StatelessWidget {
     final p = context.pal;
     final ms = context.ms;
     final joined = ms.chats.containsKey(c.id);
+    if (c.kind == ChatKind.bot || c.botHandle != null) {
+      final handle = c.botHandle ?? (c.username ?? 'remsg').toLowerCase();
+      return ListTile(
+        key: ValueKey('public-bot-$handle'),
+        leading: BotAvatar(handle: handle, size: 46),
+        title: NameLine(name: c.title, verified: c.isVerified, bot: true, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: p.ink)),
+        subtitle: Text('@${c.username ?? handle} · ${c.description.isNotEmpty ? c.description : tr('официальный бот', 'official bot')}', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: p.muted)),
+        onTap: () async {
+          try {
+            final id = await context.msRead.openBotChat(handle);
+            if (context.mounted) Navigator.of(context).push(msRoute(ChatScreen(chatId: id)));
+          } catch (e) {
+            if (context.mounted) context.msToast(errorText(e));
+          }
+        },
+      );
+    }
     return ListTile(
       leading: MsAvatar(name: c.title, url: c.avatarUrl, color: c.avatarColor, size: 46),
       title: NameLine(name: c.title, verified: c.isVerified, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: p.ink)),

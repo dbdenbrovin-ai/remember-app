@@ -22,8 +22,10 @@ class MemberInfo {
 }
 
 class PublicChat {
-  const PublicChat({required this.id, required this.kind, required this.title, this.description = '', this.username, this.avatarUrl, this.avatarColor = '#3390EC', this.members = 0, this.isVerified = false});
+  const PublicChat({required this.id, required this.kind, required this.title, this.description = '', this.username, this.avatarUrl, this.avatarColor = '#3390EC', this.members = 0, this.isVerified = false, this.botHandle});
   final String id, title, description, avatarColor;
+  /// Официальный бот (@remsg / @stickers): открывать через openBotChat.
+  final String? botHandle;
   final bool isVerified;
   final ChatKind kind;
   final String? username, avatarUrl;
@@ -44,6 +46,34 @@ class MsRealtimeHandler {
   final void Function(Map<String, dynamic> row, bool added) onReaction;
   final void Function(Map<String, dynamic> row) onConversation;
   final void Function(bool connected) onStatus;
+}
+
+/// Ответ сервера при входе с устройства (remsg_begin_device_login и проверки).
+class DeviceLoginResult {
+  const DeviceLoginResult({this.status = 'trusted', this.ok = true, this.error, this.hasSecurityQuestion = false, this.securityQuestion, this.attemptsLeft});
+  /// trusted | setup_security_question | code_required | question_required (нет других устройств) | unsupported (миграция 1.2.0 ещё не применена)
+  final String status;
+  final bool ok;
+  final String? error;
+  final bool hasSecurityQuestion;
+  final String? securityQuestion;
+  final int? attemptsLeft;
+  bool get trusted => status == 'trusted' || status == 'unsupported';
+  factory DeviceLoginResult.fromJson(Map<String, dynamic> j) => DeviceLoginResult(
+        status: j['status']?.toString() ?? (j['ok'] == true ? 'trusted' : 'error'),
+        ok: j['ok'] != false,
+        error: j['error']?.toString(),
+        hasSecurityQuestion: j['has_security_question'] == true,
+        securityQuestion: (j['security_question'] as String?)?.trim().isNotEmpty == true ? j['security_question'] as String : null,
+        attemptsLeft: (j['attempts_left'] as num?)?.toInt(),
+      );
+}
+
+class DeviceSessionInfo {
+  const DeviceSessionInfo({required this.deviceId, this.name = '', this.platform = '', this.verified = false, this.lastSeen});
+  final String deviceId, name, platform;
+  final bool verified;
+  final DateTime? lastSeen;
 }
 
 class BackendError implements Exception {
@@ -68,7 +98,7 @@ abstract class MsBackend {
   Future<MsMessage?> messageById(String id);
   Future<Map<String, Map<String, Set<String>>>> reactions(List<String> messageIds);
   Future<MsMessage> send(MsMessage draft);
-  Future<String> uploadMedia(String path, Uint8List bytes);
+  Future<String> uploadMedia(String path, Uint8List bytes, {String contentType = 'image/jpeg'});
   Future<void> react(MsMessage m, String emoji, bool add);
   Future<void> editMessage(String id, String body);
   Future<void> deleteMessage(String id);
@@ -94,6 +124,34 @@ abstract class MsBackend {
   void watchTyping(String chatId, void Function(String userId) onTyping);
   void unwatchTyping(String chatId);
   void sendTyping(String chatId);
+
+  // ---------------------------------------------------------------- REMsg 1.2.0
+  /// Версия схемы сервера (remsg_schema_version): 4 = контакты, боты, стикеры.
+  int get schemaVersion;
+  Future<List<MsContact>> contacts();
+  Future<MsContact> upsertContact(String userId, String firstName, String lastName);
+  Future<void> deleteContact(String userId);
+  /// Сменить @username. Ошибки: username_invalid | username_reserved | username_taken.
+  Future<String> updateUsername(String username);
+  Future<String> openBotChat(String handle);
+  /// Создать чаты официальных ботов при первом запуске 1.2.0 (сервер), демо — ничего.
+  Future<void> ensureOfficialBots();
+  Future<void> botReply(String handle, String body, {Map<String, dynamic> meta = const {}});
+  Future<DeviceLoginResult> beginDeviceLogin(String deviceId, String deviceName, String platform);
+  Future<DeviceLoginResult> verifyLoginCode(String deviceId, String code, String deviceName, String platform);
+  Future<DeviceLoginResult> verifySecurityQuestion(String deviceId, String answer, String deviceName, String platform);
+  Future<DeviceLoginResult> setSecurityQuestion(String question, String answer, String deviceId);
+  Future<String?> mySecurityQuestion();
+  Future<void> touchDeviceSession(String deviceId, String deviceName, String platform);
+  Future<void> revokeDeviceSession(String deviceId);
+  Future<List<DeviceSessionInfo>> deviceSessions();
+  Future<List<MsPack>> packs();
+  Future<MsPack> createPack(String kind, String title, String shortName, {bool isPublic = false});
+  Future<MsPackItem> addPackItem(String packId, String imageUrl, String emojiTag);
+  Future<void> setPackPublic(String packId, bool isPublic);
+  Future<void> deletePack(String packId);
+  /// Эмодзи-статус: картинка из эмодзи-пака (url) или обычный эмодзи (text). Сервер не даёт поставить стикер.
+  Future<void> setStatusEmoji({String? url, String? text});
 }
 
 class SupabaseBackend implements MsBackend {
@@ -105,12 +163,16 @@ class SupabaseBackend implements MsBackend {
   @override
   String? get uid => sb.auth.currentUser?.id;
 
+  int _schema = 0;
+  @override
+  int get schemaVersion => _schema;
+
   static List<Map<String, dynamic>> _rows(dynamic v) => [for (final e in (v as List)) Map<String, dynamic>.from(e as Map)];
 
   Never _wrap(Object e) {
     if (e is PostgrestException) {
       final m = e.message;
-      for (final code in ['privacy_restricted', 'forbidden', 'user_not_found', 'not_public', 'title_required']) {
+      for (final code in ['privacy_restricted', 'forbidden', 'user_not_found', 'not_public', 'title_required', 'username_reserved', 'not_custom_emoji', 'first_name_required', 'bot_not_found']) {
         if (m.contains(code)) throw BackendError(code);
       }
       if (m.contains('Only @mih')) throw BackendError('forbidden', m);
@@ -133,7 +195,8 @@ class SupabaseBackend implements MsBackend {
   Future<bool> schemaReady() async {
     try {
       final v = await sb.rpc('remsg_schema_version');
-      return (v as num) >= 2;
+      _schema = (v as num).toInt();
+      return _schema >= 2;
     } on PostgrestException catch (e) {
       // функция не найдена → миграция REMsg 2.0 ещё не выполнена
       if (e.code == 'PGRST202' || e.message.contains('remsg_schema_version')) return false;
@@ -201,6 +264,7 @@ class SupabaseBackend implements MsBackend {
               avatarColor: r['avatar_color']?.toString() ?? '#3390EC',
               members: (r['members_count'] as num?)?.toInt() ?? 0,
               isVerified: r['is_verified'] == true,
+              botHandle: r['bot_handle'] as String?,
             )
         ];
       });
@@ -215,8 +279,10 @@ class SupabaseBackend implements MsBackend {
         ].where((c) => me != null).toList();
       });
 
-  static const _msgCols =
+  static const _msgCols0 =
       'id,conversation_id,sender_id,body,kind,media_url,media_meta,reply_to_id,thread_root_id,client_id,created_at,edited_at,deleted_at,views,comments_count';
+  // sender_bot появился в миграции 1.2.0 (schema 4) — до неё не запрашиваем, иначе сообщения не загрузятся
+  String get _msgCols => _schema >= 4 ? '$_msgCols0,sender_bot' : _msgCols0;
 
   @override
   Future<List<MsMessage>> messages(String chatId, {DateTime? before, String? threadRoot, int limit = 50}) => _guard(() async {
@@ -264,9 +330,9 @@ class SupabaseBackend implements MsBackend {
       });
 
   @override
-  Future<String> uploadMedia(String path, Uint8List bytes) => _guard(() async {
+  Future<String> uploadMedia(String path, Uint8List bytes, {String contentType = 'image/jpeg'}) => _guard(() async {
         await sb.storage.from('remsg-media').uploadBinary(path, bytes,
-            fileOptions: const FileOptions(upsert: true, contentType: 'image/jpeg', cacheControl: '31536000'));
+            fileOptions: FileOptions(upsert: true, contentType: contentType, cacheControl: '31536000'));
         return sb.storage.from('remsg-media').getPublicUrl(path);
       });
 
@@ -452,4 +518,153 @@ class SupabaseBackend implements MsBackend {
   void sendTyping(String chatId) {
     _typing[chatId]?.sendBroadcastMessage(event: 'typing', payload: {'user_id': uid});
   }
+
+  // ---------------------------------------------------------------- REMsg 1.2.0
+  static Map<String, dynamic> _obj(dynamic v) => v is Map ? Map<String, dynamic>.from(v) : <String, dynamic>{};
+
+  /// RPC вернул {ok:false, error} — превращаем в BackendError с кодом ошибки.
+  static Map<String, dynamic> _okOrThrow(dynamic v) {
+    final m = _obj(v);
+    if (m['ok'] == false) throw BackendError(m['error']?.toString() ?? 'server');
+    return m;
+  }
+
+  static bool _missing(PostgrestException e) => e.code == 'PGRST202' || e.code == '42883' || e.message.contains('Could not find the function');
+
+  @override
+  Future<List<MsContact>> contacts() async {
+    if (_schema < 4) return const [];
+    return _guard(() async => [for (final r in _rows(await sb.rpc('remsg_list_contacts'))) MsContact.fromRow(r)]);
+  }
+
+  @override
+  Future<MsContact> upsertContact(String userId, String firstName, String lastName) => _guard(() async {
+        final m = _okOrThrow(await sb.rpc('remsg_upsert_contact', params: {'p_contact_user_id': userId, 'p_first_name': firstName, 'p_last_name': lastName}));
+        return MsContact(userId: userId, firstName: m['first_name']?.toString() ?? firstName.trim(), lastName: m['last_name']?.toString() ?? lastName.trim());
+      });
+
+  @override
+  Future<void> deleteContact(String userId) => _guard(() async => sb.rpc('remsg_delete_contact', params: {'p_contact_user_id': userId}));
+
+  @override
+  Future<String> updateUsername(String username) => _guard(() async {
+        final m = _okOrThrow(await sb.rpc('remsg_update_username', params: {'p_username': username}));
+        return m['username']?.toString() ?? username;
+      });
+
+  @override
+  Future<String> openBotChat(String handle) => _guard(() async => (await sb.rpc('remsg_open_bot_chat', params: {'p_bot_handle': handle})).toString());
+
+  @override
+  Future<void> ensureOfficialBots() async {
+    if (_schema < 4) return;
+    try {
+      await sb.rpc('remsg_open_bot_chat', params: {'p_bot_handle': 'remsg'});
+    } catch (e) {
+      debugPrint('remsg bots: $e');
+    }
+  }
+
+  @override
+  Future<void> botReply(String handle, String body, {Map<String, dynamic> meta = const {}}) =>
+      _guard(() async => sb.rpc('remsg_bot_reply', params: {'p_bot_handle': handle, 'p_body': body, 'p_meta': meta}));
+
+  Future<DeviceLoginResult> _device(String fn, Map<String, dynamic> params) async {
+    try {
+      return DeviceLoginResult.fromJson(_obj(await sb.rpc(fn, params: params)));
+    } on PostgrestException catch (e) {
+      // сервер ещё без миграции 1.2.0 — входим как раньше, без кода
+      if (_missing(e)) return const DeviceLoginResult(status: 'unsupported');
+      _wrap(e);
+    } catch (e) {
+      _wrap(e);
+    }
+  }
+
+  @override
+  Future<DeviceLoginResult> beginDeviceLogin(String deviceId, String deviceName, String platform) =>
+      _device('remsg_begin_device_login', {'p_device_id': deviceId, 'p_device_name': deviceName, 'p_platform': platform});
+
+  @override
+  Future<DeviceLoginResult> verifyLoginCode(String deviceId, String code, String deviceName, String platform) =>
+      _device('remsg_verify_login_code', {'p_device_id': deviceId, 'p_code': code, 'p_device_name': deviceName, 'p_platform': platform});
+
+  @override
+  Future<DeviceLoginResult> verifySecurityQuestion(String deviceId, String answer, String deviceName, String platform) =>
+      _device('remsg_verify_security_question', {'p_device_id': deviceId, 'p_answer': answer, 'p_device_name': deviceName, 'p_platform': platform});
+
+  @override
+  Future<DeviceLoginResult> setSecurityQuestion(String question, String answer, String deviceId) =>
+      _device('remsg_set_security_question', {'p_question': question, 'p_answer': answer, 'p_device_id': deviceId});
+
+  @override
+  Future<String?> mySecurityQuestion() => _guard(() async {
+        final m = _obj(await sb.rpc('remsg_my_security_question'));
+        return m['has_security_question'] == true ? m['question']?.toString() : null;
+      });
+
+  @override
+  Future<void> touchDeviceSession(String deviceId, String deviceName, String platform) async {
+    if (_schema < 4) return;
+    try {
+      await sb.rpc('remsg_touch_device_session', params: {'p_device_id': deviceId, 'p_device_name': deviceName, 'p_platform': platform});
+    } catch (e) {
+      debugPrint('remsg device touch: $e');
+    }
+  }
+
+  @override
+  Future<void> revokeDeviceSession(String deviceId) async {
+    try {
+      await sb.rpc('remsg_revoke_device_session', params: {'p_device_id': deviceId});
+    } catch (e) {
+      debugPrint('remsg device revoke: $e');
+    }
+  }
+
+  @override
+  Future<List<DeviceSessionInfo>> deviceSessions() => _guard(() async => [
+        for (final r in _rows(await sb.rpc('remsg_list_device_sessions')))
+          DeviceSessionInfo(
+            deviceId: r['device_id'].toString(),
+            name: r['device_name']?.toString() ?? '',
+            platform: r['platform']?.toString() ?? '',
+            verified: r['verified'] == true,
+            lastSeen: parseTs(r['last_seen_at']),
+          )
+      ]);
+
+  @override
+  Future<List<MsPack>> packs() async {
+    if (_schema < 4) return const [];
+    return _guard(() async {
+      final v = await sb.rpc('remsg_list_public_packs');
+      return [for (final e in (v as List? ?? const [])) MsPack.fromJson(Map<String, dynamic>.from(e as Map))];
+    });
+  }
+
+  @override
+  Future<MsPack> createPack(String kind, String title, String shortName, {bool isPublic = false}) => _guard(() async {
+        final m = _okOrThrow(await sb.rpc('remsg_create_pack', params: {'p_kind': kind, 'p_title': title, 'p_short_name': shortName, 'p_is_public': isPublic}));
+        return MsPack(id: m['id'].toString(), kind: m['kind']?.toString() ?? kind, title: m['title']?.toString() ?? title, shortName: m['short_name']?.toString() ?? shortName, creatorId: uid ?? '', isPublic: m['is_public'] == true);
+      });
+
+  @override
+  Future<MsPackItem> addPackItem(String packId, String imageUrl, String emojiTag) => _guard(() async {
+        final m = _okOrThrow(await sb.rpc('remsg_add_pack_item', params: {'p_pack_id': packId, 'p_image_url': imageUrl, 'p_emoji_tag': emojiTag}));
+        return MsPackItem.fromJson(m, packId);
+      });
+
+  @override
+  Future<void> setPackPublic(String packId, bool isPublic) => _guard(() async {
+        _okOrThrow(await sb.rpc('remsg_set_pack_public', params: {'p_pack_id': packId, 'p_public': isPublic}));
+      });
+
+  @override
+  Future<void> deletePack(String packId) => _guard(() async => sb.rpc('remsg_delete_pack', params: {'p_pack_id': packId}));
+
+  @override
+  Future<void> setStatusEmoji({String? url, String? text}) => _guard(() async {
+        _okOrThrow(await sb.rpc('remsg_set_status_emoji', params: {'p_emoji_url': url, 'p_emoji_text': text}));
+      });
 }
