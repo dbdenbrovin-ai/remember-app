@@ -11,6 +11,7 @@ import 'create.dart';
 import 'settings_screens.dart' show FoldersScreen;
 import 'shell.dart';
 
+
 class ChatListTab extends StatefulWidget {
   const ChatListTab({super.key});
   @override
@@ -43,11 +44,63 @@ class _ChatListTabState extends State<ChatListTab> {
     } catch (_) {}
   }
 
+  final _searchFocus = FocusNode();
+  final _mountedAt = DateTime.now();
+
+  @override
+  void dispose() {
+    _q.dispose();
+    _searchFocus.dispose();
+    super.dispose();
+  }
+
+  /// Каскадное появление строк только при первом показе списка.
+  bool get _intro => DateTime.now().difference(_mountedAt).inMilliseconds < 900;
+
+  void _cancelSearch() {
+    _q.clear();
+    _searchFocus.unfocus();
+    setState(() {
+      _searching = false;
+      _people = [];
+      _public = [];
+    });
+  }
+
+  Future<void> _editMenu() async {
+    final ms = context.msRead;
+    final p = context.pal;
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (s) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          MsSection(children: [
+            MsTile(icon: Icons.mark_chat_read_rounded, iconColor: p.accent, title: tr('Прочитать все', 'Read all'), onTap: () => Navigator.pop(s, 'read')),
+            MsTile(icon: Icons.folder_rounded, iconColor: const Color(0xFF32ADE6), title: tr('Папки чатов', 'Chat folders'), onTap: () => Navigator.pop(s, 'folders')),
+            MsTile(icon: Icons.archive_rounded, iconColor: const Color(0xFF5856D6), title: tr('Архив', 'Archive'), value: '${ms.archivedChats.length}', onTap: () => Navigator.pop(s, 'archive')),
+          ]),
+          const SizedBox(height: 8),
+        ]),
+      ),
+    );
+    if (!mounted) return;
+    switch (choice) {
+      case 'read':
+        for (final c in ms.sortedChats.where((c) => c.unread > 0).toList()) {
+          ms.markRead(c.id);
+        }
+      case 'folders':
+        Navigator.of(context).push(msRoute(const FoldersScreen()));
+      case 'archive':
+        Navigator.of(context).push(msRoute(const ArchiveScreen()));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final ms = context.ms;
     final p = context.pal;
-    final ios = Theme.of(context).platform == TargetPlatform.iOS;
     final folders = ms.folders;
     MsFolder? folder;
     for (final f in folders) {
@@ -62,128 +115,189 @@ class _ChatListTabState extends State<ChatListTab> {
     Widget title;
     if (!ms.realtimeConnected || ms.pendingCount > 0) {
       title = Row(mainAxisSize: MainAxisSize.min, children: [
-        SizedBox(width: 15, height: 15, child: CircularProgressIndicator(strokeWidth: 2, color: p.muted)),
-        const SizedBox(width: 9),
-        Text(ms.pendingCount > 0 && ms.realtimeConnected ? tr('Отправка…', 'Sending…') : tr('Соединение…', 'Connecting…'), style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: p.ink)),
+        SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: p.accent)),
+        const SizedBox(width: 8),
+        Text(ms.pendingCount > 0 && ms.realtimeConnected ? tr('Отправка…', 'Sending…') : tr('Соединение…', 'Connecting…'), style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: p.ink)),
       ]);
     } else {
-      title = Text(tr('Чаты', 'Chats'), style: TextStyle(fontSize: ios ? 17.5 : 20, fontWeight: FontWeight.w800, color: p.ink));
+      title = Text(tr('Чаты', 'Chats'), style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: p.ink));
+    }
+    final showFolders = !_searching || q.isEmpty;
+    final top = MediaQuery.paddingOf(context).top;
+    final headerH = top + GlassTopBar.height + (showFolders ? 50 : 0);
+    final intro = _intro;
+    final extra = _searching ? _people.length + _public.length : 0;
+
+    Widget? lead;
+    if (_searching && q.isNotEmpty) {
+      lead = _SearchHeader(found: chats.length);
+    } else if (archived.isNotEmpty && folder == null) {
+      lead = _ArchiveRow(count: archived.length, onTap: () => Navigator.of(context).push(msRoute(const ArchiveScreen())));
+    } else if (chats.isEmpty) {
+      lead = _Empty(folder: folder != null);
     }
 
     return Scaffold(
       backgroundColor: p.bg,
-      appBar: TabHeader(
-        title: tr('Чаты', 'Chats'),
-        subtitle: title,
-        actions: [
-          if (!ios) IconButton(icon: const Icon(Icons.search_rounded), onPressed: () => setState(() => _searching = !_searching)),
-          IconButton(icon: Icon(ios ? Icons.edit_square : Icons.edit_outlined), tooltip: tr('Новое сообщение', 'New message'), onPressed: () => Navigator.of(context).push(msRoute(const NewMessageScreen()))),
-        ],
-      ),
-      floatingActionButton: ios
-          ? null
-          : Padding(
-              padding: const EdgeInsets.only(bottom: 4),
-              child: _Fab(onTap: () => Navigator.of(context).push(msRoute(const NewMessageScreen()))),
-            ),
-      body: Column(children: [
-        if (ios || _searching)
-          Container(
-            color: p.panel,
-            padding: const EdgeInsets.fromLTRB(12, 2, 12, 8),
-            child: TextField(
-              controller: _q,
-              onTap: () => setState(() => _searching = true),
-              onChanged: (v) {
-                setState(() {});
-                _search(v);
-              },
-              textInputAction: TextInputAction.search,
-              decoration: InputDecoration(
-                prefixIcon: Icon(Icons.search_rounded, color: p.muted, size: 21),
-                hintText: tr('Поиск', 'Search'),
-                contentPadding: const EdgeInsets.symmetric(vertical: 9),
-                suffixIcon: _q.text.isEmpty
-                    ? null
-                    : IconButton(icon: Icon(Icons.cancel_rounded, color: p.muted, size: 19), onPressed: () {
-                        _q.clear();
-                        setState(() {
-                          _people = [];
-                          _public = [];
-                        });
-                      }),
+      body: Stack(children: [
+        RefreshIndicator(
+          color: p.accent,
+          edgeOffset: headerH,
+          onRefresh: ms.refreshChats,
+          child: CustomScrollView(
+            physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
+            slivers: [
+              SliverPadding(padding: EdgeInsets.only(top: headerH)),
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                  child: GlassSearchField(
+                    controller: _q,
+                    focusNode: _searchFocus,
+                    hint: tr('Поиск', 'Search'),
+                    onTap: () => setState(() => _searching = true),
+                    onChanged: (v) {
+                      setState(() {});
+                      _search(v);
+                    },
+                    onClear: () => setState(() {
+                      _people = [];
+                      _public = [];
+                    }),
+                  ),
+                ),
               ),
-            ),
+              if (lead != null) SliverToBoxAdapter(child: lead),
+              SliverList.builder(
+                itemCount: chats.length + extra,
+                findChildIndexCallback: (key) {
+                  if (key is! ValueKey<String>) return null;
+                  final i = chats.indexWhere((c) => 'chat-${c.id}' == key.value);
+                  return i < 0 ? null : i;
+                },
+                itemBuilder: (context, j) {
+                  if (j < chats.length) {
+                    final c = chats[j];
+                    return SlideFadeIn(
+                      key: ValueKey('chat-${c.id}'),
+                      enabled: intro,
+                      delay: Duration(milliseconds: 35 * (j < 12 ? j : 12)),
+                      offset: const Offset(0, .3),
+                      child: ChatTile(c),
+                    );
+                  }
+                  final k = j - chats.length;
+                  if (k < _people.length) {
+                    final u = _people[k];
+                    return UserRow(u, subtitle: '@${u.username}', onTap: () => messageUser(context, u.id));
+                  }
+                  return _PublicRow(_public[k - _people.length]);
+                },
+              ),
+              SliverPadding(padding: EdgeInsets.only(bottom: LiquidNavBar.reserve(context))),
+            ],
           ),
-        if (!_searching || q.isEmpty) _FolderTabs(folders: folders, selected: _folder, onSelect: (id) => setState(() => _folder = id)),
-        Expanded(
-          child: RefreshIndicator(
-            color: p.accent,
-            onRefresh: ms.refreshChats,
-            child: ListView.builder(
-              padding: EdgeInsets.only(bottom: 110 + MediaQuery.paddingOf(context).bottom),
-              itemCount: chats.length + 1 + (_searching ? _people.length + _public.length : 0),
-              itemBuilder: (context, i) {
-                if (i == 0) {
-                  if (_searching && q.isNotEmpty) return _SearchHeader(found: chats.length);
-                  if (archived.isNotEmpty && folder == null) return _ArchiveRow(count: archived.length, onTap: () => Navigator.of(context).push(msRoute(const ArchiveScreen())));
-                  if (chats.isEmpty) return _Empty(folder: folder != null);
-                  return const SizedBox.shrink();
-                }
-                final j = i - 1;
-                if (j < chats.length) return ChatTile(chats[j]);
-                final k = j - chats.length;
-                if (k < _people.length) {
-                  final u = _people[k];
-                  return UserRow(u, subtitle: '@${u.username}', onTap: () => messageUser(context, u.id));
-                }
-                final pc = _public[k - _people.length];
-                return _PublicRow(pc);
-              },
+        ),
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            GlassTopBar(
+              leading: _searching
+                  ? GlassPillButton(label: tr('Отмена', 'Cancel'), onTap: _cancelSearch)
+                  : GlassPillButton(key: const ValueKey('chats-edit'), label: tr('Изм.', 'Edit'), onTap: _editMenu),
+              center: GlassBox(
+                radius: 22,
+                height: 44,
+                padding: const EdgeInsets.symmetric(horizontal: 18),
+                child: Center(widthFactor: 1, child: AnimatedSwitcher(duration: const Duration(milliseconds: 250), child: KeyedSubtree(key: ValueKey(title.runtimeType), child: title))),
+              ),
+              trailing: [
+                GlassIconButton(
+                  icon: Icons.search_rounded,
+                  tooltip: tr('Поиск', 'Search'),
+                  onTap: () {
+                    setState(() => _searching = true);
+                    _searchFocus.requestFocus();
+                  },
+                ),
+                GlassIconButton(icon: Icons.edit_square, tooltip: tr('Новое сообщение', 'New message'), onTap: () => Navigator.of(context).push(msRoute(const NewMessageScreen()))),
+              ],
             ),
-          ),
+            AnimatedSize(
+              duration: const Duration(milliseconds: 260),
+              curve: Curves.easeOutCubic,
+              child: showFolders
+                  ? _FolderTabs(folders: folders, selected: _folder, archived: archived.length, onSelect: (id) => setState(() => _folder = id))
+                  : const SizedBox(width: double.infinity),
+            ),
+          ]),
         ),
       ]),
     );
   }
 }
 
+/// Стеклянная капсула папок: «Все», свои папки, «Архив»; активная — подсвеченная «линза».
 class _FolderTabs extends StatelessWidget {
-  const _FolderTabs({required this.folders, required this.selected, required this.onSelect});
+  const _FolderTabs({required this.folders, required this.selected, required this.onSelect, this.archived = 0});
   final List<MsFolder> folders;
   final String selected;
   final ValueChanged<String> onSelect;
+  final int archived;
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
     final ms = context.ms;
     final tabs = [('all', tr('Все', 'All'), ms.totalUnread), for (final f in folders) (f.id, f.title, ms.sortedChats.where(f.contains).where((c) => !c.muted).fold<int>(0, (a, c) => a + (c.unread > 0 ? 1 : 0)))];
-    return Container(
-      height: 44,
-      decoration: BoxDecoration(color: p.panel, border: Border(bottom: BorderSide(color: p.separator, width: .6))),
-      child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 8), children: [
-        for (final (id, label, count) in tabs)
-          GestureDetector(
-            onTap: () => onSelect(id),
-            onLongPress: () => Navigator.of(context).push(msRoute(const FoldersScreen())),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10),
-              decoration: BoxDecoration(border: Border(bottom: BorderSide(color: id == selected ? p.accent : Colors.transparent, width: 3))),
-              alignment: Alignment.center,
-              child: Row(children: [
-                Text(label, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: id == selected ? p.accent : p.muted)),
-                if (count > 0) ...[
-                  const SizedBox(width: 5),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                    decoration: BoxDecoration(color: id == selected ? p.accent : p.badgeMuted, borderRadius: BorderRadius.circular(9)),
-                    child: Text('$count', style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w800)),
-                  ),
-                ],
-              ]),
-            ),
+    Widget pill(String id, String label, int count, {VoidCallback? onTap}) {
+      final on = id == selected;
+      return PressScale(
+        key: ValueKey('folder-$id'),
+        scale: .92,
+        onTap: onTap ?? () => onSelect(id),
+        onLongPress: () => Navigator.of(context).push(msRoute(const FoldersScreen())),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 320),
+          curve: Curves.easeOutCubic,
+          height: 36,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(18),
+            color: on ? (p.dark ? Colors.white.withValues(alpha: .14) : p.accent.withValues(alpha: .15)) : Colors.transparent,
+            border: Border.all(color: on ? Colors.white.withValues(alpha: p.dark ? .12 : .8) : Colors.transparent),
           ),
-      ]),
+          alignment: Alignment.center,
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Text(label, style: TextStyle(fontSize: 15, fontWeight: on ? FontWeight.w800 : FontWeight.w700, color: on ? (p.dark ? p.ink : p.accent) : p.muted)),
+            if (count > 0) ...[
+              const SizedBox(width: 6),
+              Container(
+                constraints: const BoxConstraints(minWidth: 20),
+                height: 20,
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                alignment: Alignment.center,
+                decoration: BoxDecoration(color: on ? p.accent : p.badgeMuted, borderRadius: BorderRadius.circular(10)),
+                child: Text('$count', style: TextStyle(color: on ? p.onAccent : Colors.white, fontSize: 12, fontWeight: FontWeight.w800, height: 1)),
+              ),
+            ],
+          ]),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+      child: GlassBox(
+        radius: 22,
+        height: 44,
+        padding: const EdgeInsets.all(4),
+        child: ListView(scrollDirection: Axis.horizontal, padding: EdgeInsets.zero, children: [
+          for (final (id, label, count) in tabs) pill(id, label, count),
+          if (archived > 0) pill('archive', tr('Архив', 'Archive'), 0, onTap: () => Navigator.of(context).push(msRoute(const ArchiveScreen()))),
+        ]),
+      ),
     );
   }
 }
@@ -226,17 +340,19 @@ class ChatTile extends StatelessWidget {
     }
 
     return Material(
-      color: c.pinned ? (p.dark ? const Color(0xFF131C26) : const Color(0xFFF7F7F9)) : p.bg,
+      color: c.pinned ? (p.dark ? const Color(0xFF181517) : const Color(0xFFF7F7FA)) : p.bg,
       child: InkWell(
         onTap: () => Navigator.of(context).push(msRoute(ChatScreen(chatId: c.id))),
         onLongPress: () => _menu(context),
+        splashColor: p.accent.withValues(alpha: .08),
+        highlightColor: p.dark ? Colors.white.withValues(alpha: .04) : Colors.black.withValues(alpha: .03),
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(10, 0, 12, 0),
+          padding: const EdgeInsets.fromLTRB(12, 0, 14, 0),
           child: SizedBox(
-            height: 78,
+            height: 76,
             child: Row(children: [
-              ChatAvatar(c, size: 58),
-              const SizedBox(width: 11),
+              ChatAvatar(c, size: 56, hero: true),
+              const SizedBox(width: 12),
               Expanded(
                 child: DecoratedBox(
                   decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.separator, width: .5))),
@@ -259,7 +375,7 @@ class ChatTile extends StatelessWidget {
                         else if (lastState != null)
                           Padding(padding: const EdgeInsets.only(left: 4), child: SendTicks(lastState, size: 17)),
                         const SizedBox(width: 4),
-                        Text(c.lastMessageAt == null ? '' : listTime(c.lastMessageAt!), style: TextStyle(fontSize: 13.5, color: c.unread > 0 && !c.muted ? p.accent : p.muted)),
+                        Text(c.lastMessageAt == null ? '' : listTime(c.lastMessageAt!), style: TextStyle(fontSize: 13.5, fontWeight: c.unread > 0 ? FontWeight.w700 : FontWeight.w500, color: c.unread > 0 && !c.muted ? p.accent : p.muted)),
                       ]),
                       const SizedBox(height: 3),
                       Expanded(
@@ -267,7 +383,7 @@ class ChatTile extends StatelessWidget {
                           Expanded(child: preview),
                           const SizedBox(width: 6),
                           if (c.unread > 0)
-                            Padding(padding: const EdgeInsets.only(top: 8), child: UnreadBadge(c.unread, muted: c.muted))
+                            Padding(padding: const EdgeInsets.only(top: 8), child: AnimatedSwitcher(duration: const Duration(milliseconds: 250), transitionBuilder: (w, a) => ScaleTransition(scale: CurvedAnimation(parent: a, curve: Curves.easeOutBack), child: w), child: UnreadBadge(c.unread, key: ValueKey(c.unread), muted: c.muted)))
                           else if (c.pinned)
                             Padding(padding: const EdgeInsets.only(top: 8), child: Transform.rotate(angle: .7, child: Icon(Icons.push_pin_rounded, size: 18, color: p.muted.withValues(alpha: .8)))),
                         ]),
@@ -333,10 +449,10 @@ class _ArchiveRow extends StatelessWidget {
     return InkWell(
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(10, 8, 12, 8),
+        padding: const EdgeInsets.fromLTRB(12, 6, 14, 6),
         child: Row(children: [
-          Container(width: 58, height: 58, decoration: BoxDecoration(color: p.badgeMuted, shape: BoxShape.circle), child: const Icon(Icons.archive_rounded, color: Colors.white, size: 28)),
-          const SizedBox(width: 11),
+          Container(width: 56, height: 56, decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color.lerp(p.badgeMuted, Colors.white, .15)!, p.badgeMuted]), shape: BoxShape.circle), child: const Icon(Icons.archive_rounded, color: Colors.white, size: 27)),
+          const SizedBox(width: 12),
           Expanded(child: Text(tr('Архив', 'Archived chats'), style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700, color: p.ink))),
           Text('$count', style: TextStyle(color: p.muted)),
         ]),
@@ -350,9 +466,22 @@ class ArchiveScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ms = context.ms;
+    final p = context.pal;
     return Scaffold(
-      appBar: AppBar(title: Text(tr('Архив', 'Archive'))),
-      body: ListView(children: [for (final c in ms.archivedChats) ChatTile(c)]),
+      backgroundColor: p.bg,
+      extendBodyBehindAppBar: true,
+      appBar: PreferredSize(
+        preferredSize: const Size.fromHeight(64),
+        child: GlassTopBar(
+          leading: GlassIconButton(icon: Icons.arrow_back_ios_new_rounded, tooltip: tr('Назад', 'Back'), onTap: () => Navigator.maybePop(context)),
+          center: GlassBox(radius: 22, height: 44, padding: const EdgeInsets.symmetric(horizontal: 18), child: Center(widthFactor: 1, child: Text(tr('Архив', 'Archive'), style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: p.ink)))),
+          trailing: const [SizedBox(width: 44)],
+        ),
+      ),
+      body: ListView(children: [
+        for (var i = 0; i < ms.archivedChats.length; i++)
+          SlideFadeIn(key: ValueKey('arch-${ms.archivedChats[i].id}'), delay: Duration(milliseconds: 40 * (i < 10 ? i : 10)), child: ChatTile(ms.archivedChats[i])),
+      ]),
     );
   }
 }
@@ -366,14 +495,14 @@ class _Empty extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.fromLTRB(32, 70, 32, 20),
       child: Column(children: [
-        Icon(Icons.forum_outlined, size: 72, color: p.accent.withValues(alpha: .6)),
+        SlideFadeIn(child: GlassBox(circle: true, width: 112, height: 112, child: Icon(Icons.forum_rounded, size: 52, color: p.accent))),
         const SizedBox(height: 14),
         Text(folder ? tr('В этой папке пока пусто', 'This folder is empty') : tr('Здесь будут ваши чаты', 'Your chats will appear here'), style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: p.ink)),
         const SizedBox(height: 6),
         Text(tr('Напишите другу, создайте группу или канал', 'Message a friend, create a group or a channel'), textAlign: TextAlign.center, style: TextStyle(color: p.muted)),
         const SizedBox(height: 16),
         FilledButton.icon(
-          style: FilledButton.styleFrom(backgroundColor: p.accent),
+          style: FilledButton.styleFrom(backgroundColor: p.accent, foregroundColor: p.onAccent, shape: const StadiumBorder(), padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14)),
           onPressed: () => Navigator.of(context).push(msRoute(const NewMessageScreen())),
           icon: const Icon(Icons.edit_rounded),
           label: Text(tr('Новое сообщение', 'New message')),
@@ -408,7 +537,7 @@ class _PublicRow extends StatelessWidget {
       trailing: joined
           ? null
           : FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: p.accent, visualDensity: VisualDensity.compact),
+              style: FilledButton.styleFrom(backgroundColor: p.accent, foregroundColor: p.onAccent, shape: const StadiumBorder(), visualDensity: VisualDensity.compact),
               onPressed: () async {
                 try {
                   await context.msRead.joinPublic(c.id);
@@ -425,29 +554,3 @@ class _PublicRow extends StatelessWidget {
 
 /// Нужен для статуса «Соединение…» в тестах.
 bool chatListConnecting(MsController ms) => !ms.realtimeConnected;
-
-class _Fab extends StatelessWidget {
-  const _Fab({required this.onTap});
-  final VoidCallback onTap;
-  @override
-  Widget build(BuildContext context) {
-    final p = context.pal;
-    return Container(
-      width: 58,
-      height: 58,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: p.accent,
-        boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: p.dark ? .4 : .18), blurRadius: 12, offset: const Offset(0, 4))],
-      ),
-      child: Material(
-        type: MaterialType.transparency,
-        child: InkWell(
-          customBorder: const CircleBorder(),
-          onTap: onTap,
-          child: Tooltip(message: tr('Новое сообщение', 'New message'), child: const Icon(Icons.edit_rounded, color: Colors.white, size: 26)),
-        ),
-      ),
-    );
-  }
-}

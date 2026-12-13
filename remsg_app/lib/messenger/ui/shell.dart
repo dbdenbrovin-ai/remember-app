@@ -1,6 +1,4 @@
 // Нижние вкладки как в Telegram: Контакты · Звонки · Чаты · Настройки.
-import 'dart:ui' as ui;
-
 import 'package:material_ui/material_ui.dart';
 
 import '../../widgets/common.dart' show StoreCtx;
@@ -27,86 +25,74 @@ class _MessengerShellState extends State<MessengerShell> {
   Widget build(BuildContext context) {
     final ms = context.ms;
     final p = context.pal;
-    final ios = Theme.of(context).platform == TargetPlatform.iOS;
+    final me = ms.me;
     final items = [
-      (Icons.person_rounded, Icons.person_outline_rounded, tr('Контакты', 'Contacts')),
-      (Icons.call_rounded, Icons.call_outlined, tr('Звонки', 'Calls')),
-      (Icons.chat_bubble_rounded, Icons.chat_bubble_outline_rounded, tr('Чаты', 'Chats')),
-      (Icons.settings_rounded, Icons.settings_outlined, tr('Настройки', 'Settings')),
-    ];
-    final unread = ms.totalUnread;
-    final bottomInset = MediaQuery.paddingOf(context).bottom;
-    Widget bar = Container(
-      decoration: BoxDecoration(
-        color: ios ? p.panel.withValues(alpha: p.dark ? .9 : .92) : p.panel,
-        border: Border(top: BorderSide(color: p.separator, width: .6)),
+      LiquidNavItem(label: tr('Контакты', 'Contacts'), icon: Icons.person_outline_rounded, activeIcon: Icons.person_rounded),
+      LiquidNavItem(label: tr('Звонки', 'Calls'), icon: Icons.call_outlined, activeIcon: Icons.call_rounded),
+      LiquidNavItem(label: tr('Чаты', 'Chats'), icon: Icons.chat_bubble_outline_rounded, activeIcon: Icons.chat_bubble_rounded, badge: ms.totalUnread),
+      LiquidNavItem(
+        label: tr('Настройки', 'Settings'),
+        icon: Icons.settings_outlined,
+        dot: me != null && ms.pendingCount > 0,
+        // мини-аватар пользователя вместо шестерёнки, как в Telegram iOS 26
+        custom: me == null
+            ? null
+            : (active) => AnimatedContainer(
+                  duration: const Duration(milliseconds: 250),
+                  padding: const EdgeInsets.all(1.5),
+                  decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: active ? p.accent : Colors.transparent, width: 1.6)),
+                  child: MsAvatar.user(me, size: 24),
+                ),
       ),
-      padding: EdgeInsets.only(bottom: bottomInset > 0 ? bottomInset : 6, top: 6),
-      child: Row(children: [
-        for (var i = 0; i < items.length; i++)
-          Expanded(
-            child: InkResponse(
-              onTap: () => setState(() => _tab = i),
-              radius: 36,
-              child: SizedBox(
-                height: 54,
-                child: Column(mainAxisAlignment: MainAxisAlignment.center, mainAxisSize: MainAxisSize.min, children: [
-                  Stack(clipBehavior: Clip.none, children: [
-                    AnimatedContainer(
-                      duration: const Duration(milliseconds: 200),
-                      padding: EdgeInsets.symmetric(horizontal: ios ? 0 : 18, vertical: ios ? 0 : 3),
-                      decoration: BoxDecoration(color: !ios && _tab == i ? p.accent.withValues(alpha: .14) : Colors.transparent, borderRadius: BorderRadius.circular(16)),
-                      child: Icon(_tab == i ? items[i].$1 : items[i].$2, size: 27, color: _tab == i ? p.accent : p.muted),
-                    ),
-                    if (i == 2 && unread > 0)
-                      Positioned(right: ios ? -12 : 2, top: -5, child: UnreadBadge(unread)),
-                    if (i == 3 && ms.me != null && ms.pendingCount > 0)
-                      Positioned(right: ios ? -8 : 6, top: -3, child: Container(width: 10, height: 10, decoration: BoxDecoration(color: p.danger, shape: BoxShape.circle))),
-                  ]),
-                  const SizedBox(height: 2),
-                  Text(items[i].$3, maxLines: 1, style: TextStyle(fontSize: 11, height: 1.1, fontWeight: _tab == i ? FontWeight.w800 : FontWeight.w600, color: _tab == i ? p.accent : p.muted)),
-                ]),
-              ),
-            ),
-          ),
-      ]),
-    );
-    if (ios) bar = ClipRect(child: BackdropFilter(filter: ui.ImageFilter.blur(sigmaX: 20, sigmaY: 20), child: bar));
+    ];
     return Scaffold(
-      extendBody: ios,
+      extendBody: true,
+      backgroundColor: p.bg,
       body: IndexedStack(index: _tab, children: const [ContactsTab(), CallsTab(), ChatListTab(), SettingsTab()]),
-      bottomNavigationBar: MediaQuery.withClampedTextScaling(maxScaleFactor: 1.15, child: bar),
+      bottomNavigationBar: MediaQuery.withClampedTextScaling(
+        maxScaleFactor: 1.1,
+        child: LiquidNavBar(items: items, index: _tab, onTap: (i) => setState(() => _tab = i)),
+      ),
     );
   }
 }
 
-/// Заголовок вкладки в стиле Telegram iOS/Android.
+/// Заголовок вкладки: плавающие стеклянные кнопки и капсула с названием (iOS 26 Liquid Glass).
 class TabHeader extends StatelessWidget implements PreferredSizeWidget {
   const TabHeader({super.key, required this.title, this.leading, this.actions = const [], this.subtitle});
   final String title;
   final Widget? leading, subtitle;
   final List<Widget> actions;
   @override
-  Size get preferredSize => const Size.fromHeight(56);
+  Size get preferredSize => const Size.fromHeight(64);
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
-    final ios = Theme.of(context).platform == TargetPlatform.iOS;
-    return AppBar(
-      backgroundColor: p.panel,
-      leading: leading,
-      automaticallyImplyLeading: false,
-      titleSpacing: leading == null ? 16 : null,
-      centerTitle: ios,
-      title: subtitle ?? Text(title, style: TextStyle(fontSize: ios ? 17.5 : 20, fontWeight: FontWeight.w800, color: p.ink)),
-      actions: actions,
+    return GlassTopBar(
+      leading: leading ?? (actions.isEmpty ? null : SizedBox(width: 44.0 * actions.length + 8.0 * (actions.length - 1))),
+      center: GlassBox(
+        radius: 22,
+        height: 44,
+        padding: const EdgeInsets.symmetric(horizontal: 18),
+        child: Center(
+          widthFactor: 1,
+          child: DefaultTextStyle.merge(
+            style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: p.ink),
+            child: subtitle ?? Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+          ),
+        ),
+      ),
+      trailing: actions,
     );
   }
 }
 
 // ------------------------------------------------------------------ контакты
 class ContactsTab extends StatefulWidget {
-  const ContactsTab({super.key});
+  const ContactsTab({super.key, this.standalone = false});
+
+  /// Открыт как отдельный экран из настроек — с кнопкой «назад».
+  final bool standalone;
   @override
   State<ContactsTab> createState() => _ContactsTabState();
 }
@@ -153,17 +139,14 @@ class _ContactsTabState extends State<ContactsTab> {
     final list = _found ?? friends;
     return Scaffold(
       backgroundColor: p.bg,
-      appBar: TabHeader(title: tr('Контакты', 'Contacts'), actions: [
-        IconButton(icon: const Icon(Icons.person_add_alt_1_outlined), tooltip: tr('Новый контакт', 'Add contact'), onPressed: () => Navigator.of(context).push(msRoute(const NewMessageScreen()))),
+      extendBodyBehindAppBar: true,
+      appBar: TabHeader(title: tr('Контакты', 'Contacts'), leading: widget.standalone ? GlassIconButton(icon: Icons.arrow_back_ios_new_rounded, tooltip: tr('Назад', 'Back'), onTap: () => Navigator.maybePop(context)) : null, actions: [
+        GlassIconButton(icon: Icons.person_add_alt_1_rounded, tooltip: tr('Новый контакт', 'Add contact'), onTap: () => Navigator.of(context).push(msRoute(const NewMessageScreen()))),
       ]),
       body: ListView(children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
-          child: TextField(
-            controller: _q,
-            onChanged: _search,
-            decoration: InputDecoration(prefixIcon: Icon(Icons.search_rounded, color: p.muted), hintText: tr('Поиск по @username и имени', 'Search by @username or name')),
-          ),
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+          child: GlassSearchField(controller: _q, onChanged: _search, hint: tr('Поиск по @username и имени', 'Search by @username or name')),
         ),
         if (_found == null)
           MsTile(icon: Icons.group_add_rounded, iconColor: const Color(0xFF4FAE4E), title: tr('Пригласить друзей', 'Invite friends'), subtitle: tr('Поделитесь своим @username', 'Share your @username'), onTap: () => context.msToast(ms.me == null ? tr('Друзья найдут вас по @username через поиск', 'Friends can find you by @username in search') : tr('Ваш username: @${ms.me!.username} — друзья найдут вас через поиск', 'Your username: @${ms.me!.username} — friends can find you in search'))),
@@ -177,7 +160,7 @@ class _ContactsTabState extends State<ContactsTab> {
             child: Text(_found == null ? tr('Найдите друзей по @username — они появятся здесь', 'Find friends by @username — they will appear here') : tr('Никого не нашли', 'No one found'),
                 textAlign: TextAlign.center, style: TextStyle(color: p.muted)),
           ),
-        const SizedBox(height: 90),
+        SizedBox(height: LiquidNavBar.reserve(context)),
       ]),
     );
   }
@@ -198,7 +181,7 @@ class UserRow extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
         child: Row(children: [
-          MsAvatar.user(u, size: 46, showOnline: true),
+          MsAvatar.user(u, size: 50, showOnline: true),
           const SizedBox(width: 13),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -237,12 +220,13 @@ class CallsTab extends StatelessWidget {
     final p = context.pal;
     return Scaffold(
       backgroundColor: p.bg,
+      extendBodyBehindAppBar: true,
       appBar: TabHeader(title: tr('Звонки', 'Calls')),
       body: Center(
         child: Padding(
           padding: const EdgeInsets.all(32),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Container(width: 96, height: 96, decoration: BoxDecoration(color: p.accent.withValues(alpha: .12), shape: BoxShape.circle), child: Icon(Icons.call_rounded, size: 44, color: p.accent)),
+            SlideFadeIn(child: GlassBox(circle: true, width: 104, height: 104, child: Icon(Icons.call_rounded, size: 46, color: p.accent))),
             const SizedBox(height: 18),
             Text(tr('Звонков пока нет', 'No calls yet'), style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: p.ink)),
             const SizedBox(height: 8),

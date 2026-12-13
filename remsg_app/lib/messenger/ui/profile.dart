@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show Supabase;
 
 import '../../theme.dart' show hexColor;
 import '../../widgets/common.dart' show StoreCtx;
@@ -99,7 +100,7 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
     final p = context.pal;
     final own = widget.userId == ms.uid;
     final u = own ? ms.me : ms.user(widget.userId);
-    if (u == null) return Scaffold(appBar: AppBar(), body: Center(child: CircularProgressIndicator(color: p.accent)));
+    if (u == null) return Scaffold(appBar: const GlassAppBar(), body: Center(child: CircularProgressIndicator(color: p.accent)));
     final accent = hexColor(u.accent);
     final top = MediaQuery.paddingOf(context).top;
     final direct = ms.chats.values.where((c) => c.kind == ChatKind.direct && c.peerId == u.id).firstOrNull;
@@ -108,10 +109,10 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 4),
             child: Material(
-              color: Colors.white.withValues(alpha: .18),
-              borderRadius: BorderRadius.circular(12),
+              color: Colors.white.withValues(alpha: .16),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18), side: BorderSide(color: Colors.white.withValues(alpha: .22))),
               child: InkWell(
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(18),
                 onTap: onTap,
                 child: Padding(
                   padding: const EdgeInsets.symmetric(vertical: 9),
@@ -141,13 +142,10 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
             padding: EdgeInsets.only(top: top),
             child: Column(children: [
               Row(children: [
-                const BackButton(color: Colors.white),
+                Padding(padding: const EdgeInsets.fromLTRB(12, 6, 0, 6), child: GlassIconButton(key: const ValueKey('glass-back'), icon: Icons.arrow_back_ios_new_rounded, color: Colors.white, glassFill: const Color(0x33FFFFFF), tooltip: tr('Назад', 'Back'), onTap: () => Navigator.maybePop(context))),
                 const Spacer(),
                 if (own)
-                  TextButton(
-                    onPressed: () => Navigator.of(context).push(msRoute(const ProfileEditScreen())),
-                    child: Text(tr('Изм.', 'Edit'), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 16)),
-                  ),
+                  Padding(padding: const EdgeInsets.only(right: 12), child: GlassPillButton(label: tr('Изм.', 'Edit'), color: Colors.white, glassFill: const Color(0x33FFFFFF), onTap: () => Navigator.of(context).push(msRoute(const ProfileEditScreen())))),
               ]),
               GestureDetector(
                 onTap: u.avatarUrl == null ? null : () => _viewAvatar(context, u),
@@ -321,6 +319,16 @@ class ProfileEditScreen extends StatefulWidget {
 class _ProfileEditScreenState extends State<ProfileEditScreen> {
   late MsUser _u = context.msRead.me!;
   late final _name = TextEditingController(text: _u.name);
+  late final _first = TextEditingController(text: _splitName(_u.name).$1);
+  late final _last = TextEditingController(text: _splitName(_u.name).$2);
+
+  static (String, String) _splitName(String n) {
+    final t = n.trim();
+    final i = t.indexOf(' ');
+    return i < 0 ? (t, '') : (t.substring(0, i), t.substring(i + 1).trim());
+  }
+
+  String get _fullName => '${_first.text.trim()} ${_last.text.trim()}'.trim();
   late final _bio = TextEditingController(text: _u.bio);
   late final _status = TextEditingController(text: _u.statusText);
   bool _busy = false;
@@ -352,7 +360,7 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
     setState(() => _busy = true);
     final nav = Navigator.of(context);
     try {
-      await context.msRead.updateProfile(_u.copyWith(name: _name.text.trim().isEmpty ? _u.name : _name.text.trim(), bio: _bio.text.trim(), statusText: _status.text.trim()));
+      await context.msRead.updateProfile(_u.copyWith(name: _fullName.isEmpty ? _u.name : _fullName, bio: _bio.text.trim(), statusText: _status.text.trim()));
       nav.pop();
     } catch (e) {
       if (mounted) context.msToast(errorText(e));
@@ -384,6 +392,8 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
     setState(() {
       _u = _u.copyWith(avatarUrl: url, clearAvatar: url == null, name: name, avatarColor: store?.avatarColor ?? r?.avatarColor, source: 'remember');
       _name.text = name;
+      _first.text = _splitName(name).$1;
+      _last.text = _splitName(name).$2;
     });
     context.msToast(tr('Аватар и имя взяты из аккаунта', 'Photo and name copied from your account'), icon: Icons.sync_rounded);
   }
@@ -460,41 +470,100 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
     final p = context.pal;
     final accent = hexColor(_u.accent);
     final enabled = {for (final w in _u.widgets) w.type};
-    final preview = _u.copyWith(name: _name.text.isEmpty ? _u.name : _name.text);
+    final preview = _u.copyWith(name: _fullName.isEmpty ? _u.name : _fullName);
+    final top = MediaQuery.paddingOf(context).top + 64;
+    Widget field(TextEditingController c, String hint, {int maxLength = 64, int maxLines = 1, Key? key}) => TextField(
+          key: key,
+          controller: c,
+          maxLength: maxLength,
+          maxLines: maxLines,
+          minLines: 1,
+          onChanged: (_) => setState(() {}),
+          style: TextStyle(fontSize: 16.5, color: p.ink),
+          decoration: InputDecoration(
+            hintText: hint,
+            counterText: '',
+            filled: false,
+            border: InputBorder.none,
+            enabledBorder: InputBorder.none,
+            focusedBorder: InputBorder.none,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
+          ),
+        );
+    final swatchColors = [accent, for (final c in profileColorPresets.where((c) => c.toUpperCase() != _u.accent.toUpperCase()).take(2)) hexColor(c)];
     return Scaffold(
       backgroundColor: p.groupedBg,
-      appBar: AppBar(title: Text(tr('Профиль', 'Profile')), actions: [
-        TextButton(onPressed: _busy ? null : _save, child: Text(tr('Готово', 'Done'), style: TextStyle(fontWeight: FontWeight.w800, color: p.accent, fontSize: 16))),
-      ]),
-      body: ListView(padding: const EdgeInsets.only(bottom: 40), children: [
-        ProfileCover(
-          accent: accent,
-          style: _u.cover,
-          height: 220,
-          child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-            GestureDetector(onTap: _photo, child: Stack(alignment: Alignment.center, children: [
-              MsAvatar.user(preview, size: 100, showFrame: true),
-              if (_busy) const CircularProgressIndicator(color: Colors.white),
-            ])),
-            const SizedBox(height: 10),
-            NameLine(name: preview.name, verified: _u.verified, emoji: _u.emojiStatus, style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w900, color: Colors.white)),
-            Text('@${_u.username}', style: TextStyle(color: Colors.white.withValues(alpha: .85))),
-          ]),
+      extendBodyBehindAppBar: true,
+      appBar: GlassAppBar(
+        leading: GlassIconButton(key: const ValueKey('profile-cancel'), icon: Icons.close_rounded, tooltip: tr('Отмена', 'Cancel'), onTap: () => Navigator.maybePop(context)),
+        actions: [
+          GlassIconButton(
+            key: const ValueKey('profile-save'),
+            icon: Icons.check_rounded,
+            filled: p.accent,
+            tooltip: tr('Готово', 'Done'),
+            onTap: _busy ? null : _save,
+          ),
+        ],
+      ),
+      body: ListView(padding: EdgeInsets.only(top: top, bottom: 40), children: [
+        Center(
+          child: Hero(
+            tag: 'me-avatar',
+            child: PressScale(
+              onTap: _photo,
+              child: Stack(alignment: Alignment.center, children: [
+                MsAvatar.user(preview, size: 110, showFrame: true),
+                if (_busy) const CircularProgressIndicator(color: Colors.white),
+              ]),
+            ),
+          ),
+        ),
+        const SizedBox(height: 6),
+        Center(
+          child: TextButton(
+            onPressed: _photo,
+            child: Text(tr('Сменить фото', 'Set new photo'), style: TextStyle(color: p.accent, fontWeight: FontWeight.w700, fontSize: 16.5)),
+          ),
+        ),
+        MsSection(
+          footer: tr('Укажите имя и, если хотите, фамилию — так вас увидят друзья.', 'Enter your first and, optionally, last name.'),
+          children: [
+            field(_first, tr('Имя', 'First name'), key: const ValueKey('profile-first')),
+            field(_last, tr('Фамилия', 'Last name'), key: const ValueKey('profile-last')),
+          ],
+        ),
+        MsSection(
+          footer: tr('Можно добавить пару слов о себе: например, о работе или увлечениях.', 'You can add a few lines about yourself.'),
+          children: [field(_bio, tr('О себе', 'Bio'), maxLength: 300, maxLines: 4)],
+        ),
+        MsSection(
+          footer: tr('Username задаётся при регистрации и не меняется.', 'Your username is set at sign-up and cannot be changed.'),
+          children: [
+            MsTile(icon: Icons.alternate_email_rounded, iconColor: const Color(0xFF8E8E93), title: tr('Имя пользователя', 'Username'), value: '@${_u.username}', trailing: Padding(padding: const EdgeInsets.only(left: 6), child: Icon(Icons.lock_outline_rounded, color: p.muted, size: 18))),
+          ],
         ),
         MsSection(children: [
-          MsTile(icon: Icons.photo_camera_rounded, title: tr('Выбрать фотографию', 'Set new photo'), onTap: _photo),
+          MsTile(
+            key: const ValueKey('profile-color'),
+            icon: Icons.palette_rounded,
+            iconColor: accent,
+            title: tr('Ваш цвет', 'Your color'),
+            onTap: () async {
+              final c = await showProfileColorPicker(context, user: preview);
+              if (c != null) setState(() => _u = _u.copyWith(accent: c, avatarColor: _u.avatarUrl == null ? c : null));
+            },
+            trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+              ColorSwatches(colors: swatchColors),
+              const SizedBox(width: 4),
+              Icon(Icons.chevron_right_rounded, color: p.muted.withValues(alpha: .55), size: 22),
+            ]),
+          ),
+        ]),
+        MsSection(children: [
           if (_u.avatarUrl != null) MsTile(icon: Icons.hide_image_outlined, iconColor: p.danger, title: tr('Убрать фото', 'Remove photo'), onTap: () => setState(() => _u = _u.copyWith(clearAvatar: true))),
           MsTile(icon: Icons.sync_rounded, iconColor: const Color(0xFF5B6CF0), title: tr('Взять из аккаунта', 'Copy from account'), subtitle: tr('Аватар и имя из основного профиля', 'Photo and name from your main profile'), onTap: _syncAccount),
         ]),
-        MsSection(title: tr('Имя и описание', 'Name & bio'), children: [
-          Padding(padding: const EdgeInsets.fromLTRB(12, 10, 12, 6), child: TextField(controller: _name, maxLength: 64, onChanged: (_) => setState(() {}), decoration: InputDecoration(labelText: tr('Имя', 'Name'), counterText: ''))),
-          Padding(padding: const EdgeInsets.fromLTRB(12, 6, 12, 10), child: TextField(controller: _bio, maxLength: 300, maxLines: 3, minLines: 1, decoration: InputDecoration(labelText: tr('О себе', 'Bio')))),
-        ]),
-        MsSection(
-          title: 'Username',
-          footer: tr('Username задаётся при регистрации и не меняется.', 'Your username is set at sign-up and cannot be changed.'),
-          children: [MsTile(icon: Icons.alternate_email_rounded, iconColor: const Color(0xFF8E8E93), title: '@${_u.username}', trailing: Icon(Icons.lock_outline_rounded, color: p.muted, size: 20))],
-        ),
         MsSection(title: tr('Эмодзи-статус', 'Emoji status'), children: [
           Padding(
             padding: const EdgeInsets.all(10),
@@ -509,17 +578,7 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
           ),
           Padding(padding: const EdgeInsets.fromLTRB(12, 0, 12, 10), child: TextField(controller: _status, maxLength: 80, decoration: InputDecoration(labelText: tr('Текст статуса', 'Status text'), counterText: ''))),
         ]),
-        MsSection(title: tr('Цвет профиля', 'Profile color'), children: [
-          Padding(
-            padding: const EdgeInsets.all(12),
-            child: Wrap(spacing: 10, runSpacing: 10, children: [
-              for (final c in accentPresets)
-                GestureDetector(
-                  onTap: () => setState(() => _u = _u.copyWith(accent: c, avatarColor: _u.avatarUrl == null ? c : null)),
-                  child: Container(width: 40, height: 40, decoration: BoxDecoration(shape: BoxShape.circle, gradient: LinearGradient(colors: [Color.lerp(hexColor(c), Colors.white, .2)!, hexColor(c)]), border: Border.all(color: c == _u.accent ? p.ink : Colors.transparent, width: 2.5)), child: c == _u.accent ? const Icon(Icons.check_rounded, color: Colors.white) : null),
-                ),
-            ]),
-          ),
+        MsSection(title: tr('Обложка профиля', 'Profile cover'), children: [
           SizedBox(
             height: 74,
             child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.fromLTRB(12, 0, 12, 12), children: [
@@ -612,6 +671,20 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
         MsSection(children: [
           MsTile(icon: Icons.lock_rounded, iconColor: const Color(0xFF8E8E93), title: tr('Конфиденциальность', 'Privacy'), onTap: () => Navigator.of(context).push(msRoute(const PrivacyScreen()))),
         ]),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+          child: PressScale(
+            key: const ValueKey('profile-sign-out'),
+            scale: .97,
+            onTap: () => confirmSignOut(context),
+            child: Container(
+              height: 52,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(color: p.card, borderRadius: BorderRadius.circular(26), border: p.dark ? Border.all(color: Colors.white.withValues(alpha: .05)) : null),
+              child: Text(tr('Выйти', 'Log out'), style: TextStyle(color: p.danger, fontWeight: FontWeight.w700, fontSize: 16.5)),
+            ),
+          ),
+        ),
       ]),
     );
   }
@@ -803,7 +876,7 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
     final ms = context.ms;
     final p = context.pal;
     final c = ms.chats[widget.chatId];
-    if (c == null) return Scaffold(appBar: AppBar());
+    if (c == null) return const Scaffold(appBar: GlassAppBar());
     final top = MediaQuery.paddingOf(context).top;
     final accent = hexColor(c.avatarColor);
     String roleLabel(MemberRole r) => switch (r) {
@@ -822,9 +895,9 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
             padding: EdgeInsets.only(top: top),
             child: Column(children: [
               Row(children: [
-                const BackButton(color: Colors.white),
+                Padding(padding: const EdgeInsets.fromLTRB(12, 6, 0, 6), child: GlassIconButton(key: const ValueKey('glass-back'), icon: Icons.arrow_back_ios_new_rounded, color: Colors.white, glassFill: const Color(0x33FFFFFF), tooltip: tr('Назад', 'Back'), onTap: () => Navigator.maybePop(context))),
                 const Spacer(),
-                if (c.role.canManage) TextButton(onPressed: () => _edit(c), child: Text(tr('Изм.', 'Edit'), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 16))),
+                if (c.role.canManage) Padding(padding: const EdgeInsets.only(right: 12), child: GlassPillButton(label: tr('Изм.', 'Edit'), color: Colors.white, glassFill: const Color(0x33FFFFFF), onTap: () => _edit(c))),
               ]),
               GestureDetector(
                 key: const ValueKey('chat-avatar'),
@@ -908,3 +981,105 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
 
 /// Открыть чат канала/группы по id (для вкладок).
 void openChat(BuildContext context, String id) => Navigator.of(context).push(msRoute(ChatScreen(chatId: id)));
+
+/// Подтвердить и выйти из аккаунта REMsg.
+Future<void> confirmSignOut(BuildContext context) async {
+  final nav = Navigator.of(context);
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (c) => AlertDialog(
+      title: Text(tr('Выйти из REMsg?', 'Sign out of REMsg?')),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(c, false), child: Text(tr('Отмена', 'Cancel'))),
+        TextButton(onPressed: () => Navigator.pop(c, true), child: Text(tr('Выйти', 'Sign out'), style: const TextStyle(color: Color(0xFFFF453A)))),
+      ],
+    ),
+  );
+  if (ok != true) return;
+  nav.popUntil((r) => r.isFirst);
+  await Supabase.instance.client.auth.signOut();
+}
+
+/// Выбор цвета профиля: живое превью обложки и пресеты.
+Future<String?> showProfileColorPicker(BuildContext context, {required MsUser user}) => showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (_) => _ProfileColorSheet(user: user),
+    );
+
+class _ProfileColorSheet extends StatefulWidget {
+  const _ProfileColorSheet({required this.user});
+  final MsUser user;
+  @override
+  State<_ProfileColorSheet> createState() => _ProfileColorSheetState();
+}
+
+class _ProfileColorSheetState extends State<_ProfileColorSheet> {
+  late String _c = widget.user.accent;
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final colors = [...profileColorPresets, if (!profileColorPresets.any((c) => c.toUpperCase() == widget.user.accent.toUpperCase())) widget.user.accent];
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text(tr('Цвет профиля', 'Profile color'), style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: p.ink)),
+          const SizedBox(height: 14),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(24),
+            child: TweenAnimationBuilder<Color?>(
+              tween: ColorTween(end: hexColor(_c)),
+              duration: const Duration(milliseconds: 350),
+              curve: Curves.easeOutCubic,
+              builder: (context, col, _) => ProfileCover(
+                accent: col ?? hexColor(_c),
+                style: 'pattern',
+                height: 150,
+                child: Center(
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    MsAvatar.user(widget.user.copyWith(accent: _c), size: 66, showFrame: true),
+                    const SizedBox(height: 8),
+                    Text(widget.user.name, style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w800)),
+                  ]),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 18),
+          Wrap(spacing: 12, runSpacing: 12, alignment: WrapAlignment.center, children: [
+            for (final c in colors)
+              PressScale(
+                key: ValueKey('pcolor-$c'),
+                onTap: () => setState(() => _c = c),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 250),
+                  curve: Curves.easeOutBack,
+                  width: 46,
+                  height: 46,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color.lerp(hexColor(c), Colors.white, .22)!, hexColor(c)]),
+                    border: Border.all(color: c.toUpperCase() == _c.toUpperCase() ? p.ink : Colors.transparent, width: 3),
+                  ),
+                  child: c.toUpperCase() == _c.toUpperCase() ? const Icon(Icons.check_rounded, color: Colors.white) : null,
+                ),
+              ),
+          ]),
+          const SizedBox(height: 20),
+          SizedBox(
+            width: double.infinity,
+            height: 52,
+            child: FilledButton(
+              key: const ValueKey('pcolor-apply'),
+              style: FilledButton.styleFrom(backgroundColor: hexColor(_c), foregroundColor: Colors.white, shape: const StadiumBorder()),
+              onPressed: () => Navigator.pop(context, _c),
+              child: Text(tr('Применить', 'Apply'), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
+}

@@ -1,7 +1,8 @@
 // Настройки REMsg: аккаунт, уведомления, конфиденциальность, чаты, папки, продвинутые, батарея, язык.
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:supabase_flutter/supabase_flutter.dart' show Supabase;
 
+import '../../config.dart';
 import '../../models.dart' show newId;
 import '../../theme.dart' show hexColor;
 import '../messenger.dart' show msRoute;
@@ -11,122 +12,110 @@ import '../theme.dart';
 import 'common.dart';
 import 'media.dart';
 import 'profile.dart';
-import 'shell.dart' show TabHeader;
+import 'chat_list.dart' show ArchiveScreen;
+import 'shell.dart' show ContactsTab;
 
 class SettingsTab extends StatelessWidget {
   const SettingsTab({super.key});
+
+  static const _blue = Color(0xFF007AFF);
+  static const _indigo = Color(0xFF5856D6);
+  static const _purple = Color(0xFFAF52DE);
+  static const _sky = Color(0xFF32ADE6);
+  static const _red = Color(0xFFFF3B30);
+  static const _grey = Color(0xFF8E8E93);
+  static const _green = Color(0xFF34C759);
+  static const _cyan = Color(0xFF30B0C7);
+  static const _orange = Color(0xFFFF9500);
+
+  /// Все пункты настроек — для поиска.
+  static List<(IconData, Color, String, Widget Function())> entries() => [
+        (Icons.notifications_rounded, _red, tr('Уведомления и звуки', 'Notifications and Sounds'), () => const NotificationsScreen()),
+        (Icons.lock_rounded, _grey, tr('Конфиденциальность', 'Privacy and Security'), () => const PrivacyScreen()),
+        (Icons.storage_rounded, _green, tr('Данные и память', 'Data and Storage'), () => const AdvancedScreen()),
+        (Icons.palette_rounded, _cyan, tr('Оформление', 'Appearance'), () => const ChatSettingsScreen()),
+        (Icons.wallpaper_rounded, _cyan, tr('Обои для чатов', 'Chat wallpaper'), () => const WallpaperScreen()),
+        (Icons.folder_rounded, _sky, tr('Папки чатов', 'Chat Folders'), () => const FoldersScreen()),
+        (Icons.language_rounded, const Color(0xFF8C64D8), tr('Язык и перевод', 'Language and Translation'), () => const LanguageScreen()),
+        (Icons.headset_mic_rounded, const Color(0xFF21A5A8), tr('Звук и камера', 'Speakers and Camera'), () => const SpeakersScreen()),
+        (Icons.battery_charging_full_rounded, _orange, tr('Батарея и анимация', 'Battery and Animations'), () => const BatteryScreen()),
+        (Icons.person_rounded, _red, tr('Мой аккаунт', 'My Account'), () => const ProfileEditScreen()),
+        (Icons.help_rounded, _orange, tr('Возможности REMsg', 'REMsg Features'), () => const FeaturesScreen()),
+      ];
+
   @override
   Widget build(BuildContext context) {
     final ms = context.ms;
     final p = context.pal;
     final me = ms.me;
     void go(Widget w) => Navigator.of(context).push(msRoute(w));
+    final accent = me == null ? p.accent : hexColor(me.accent);
     return ListenableBuilder(
       listenable: MsSettings.instance,
       builder: (context, _) => Scaffold(
         backgroundColor: p.groupedBg,
-        appBar: TabHeader(
-          title: tr('Настройки', 'Settings'),
-          actions: [
-            TextButton(
-              onPressed: () => go(const ProfileEditScreen()),
-              child: Text(
-                tr('Изм.', 'Edit'),
-                style: TextStyle(color: p.accent, fontWeight: FontWeight.w800, fontSize: 16),
-              ),
-            ),
-          ],
-        ),
         body: ListView(
-          padding: const EdgeInsets.only(bottom: 110),
+          padding: EdgeInsets.only(bottom: LiquidNavBar.reserve(context)),
           children: [
             if (me != null)
-              InkWell(
-                onTap: () => go(UserProfileScreen(userId: me.id)),
-                child: Container(
-                  color: p.card,
-                  padding: const EdgeInsets.fromLTRB(16, 18, 16, 18),
-                  child: Column(
-                    children: [
-                      MsAvatar.user(me, size: 96, showFrame: true),
-                      const SizedBox(height: 10),
-                      NameLine(
-                        name: me.name,
-                        verified: me.verified,
-                        emoji: me.emojiStatus,
-                        style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: p.ink),
-                      ),
-                      const SizedBox(height: 3),
-                      Text('@${me.username}', style: TextStyle(color: p.muted, fontSize: 15)),
-                    ],
+              _ProfileHero(me: me, onEdit: () => go(const ProfileEditScreen()), onOpen: () => go(UserProfileScreen(userId: me.id)), onSearch: () => _search(context))
+            else
+              SizedBox(height: MediaQuery.paddingOf(context).top + 24),
+            if (me != null)
+              MsSection(
+                children: [
+                  _QuickAction(
+                    key: const ValueKey('qa-color'),
+                    icon: Icons.palette_outlined,
+                    title: tr('Изменить цвет профиля', 'Change profile color'),
+                    color: accent,
+                    onTap: () async {
+                      final c = await showProfileColorPicker(context, user: me);
+                      if (c == null || !context.mounted) return;
+                      try {
+                        await context.msRead.updateProfile(me.copyWith(accent: c, avatarColor: me.avatarUrl == null ? c : null));
+                      } catch (e) {
+                        if (context.mounted) context.msToast(errorText(e));
+                      }
+                    },
                   ),
-                ),
+                  _QuickAction(key: const ValueKey('qa-photo'), icon: Icons.add_a_photo_outlined, title: tr('Изменить фото профиля', 'Change profile photo'), color: accent, onTap: () => _changePhoto(context)),
+                  _QuickAction(key: const ValueKey('qa-appearance'), icon: Icons.wallpaper_outlined, title: tr('Оформление и обои', 'Appearance and wallpaper'), color: accent, onTap: () => go(const ChatSettingsScreen())),
+                ],
               ),
             MsSection(
               children: [
                 MsTile(
-                  icon: Icons.person_rounded,
-                  iconColor: const Color(0xFFE53935),
-                  title: tr('Мой аккаунт', 'My Account'),
-                  subtitle: tr('Имя, фото, рамка, цвет, виджеты', 'Name, photo, frame, color, widgets'),
-                  onTap: () => go(const ProfileEditScreen()),
-                ),
-                MsTile(
                   icon: Icons.bookmark_rounded,
-                  iconColor: tgBlue,
+                  iconColor: _blue,
                   title: tr('Избранное', 'Saved Messages'),
                   onTap: () async {
                     final id = await ms.openDirect(ms.uid!);
                     if (context.mounted) openChat(context, id);
                   },
                 ),
+                MsTile(icon: Icons.archive_rounded, iconColor: _indigo, title: tr('Архив', 'Archive'), value: ms.archivedChats.isEmpty ? null : '${ms.archivedChats.length}', onTap: () => go(const ArchiveScreen())),
+                MsTile(icon: Icons.people_alt_rounded, iconColor: _purple, title: tr('Контакты', 'Contacts'), onTap: () => go(const ContactsTab(standalone: true))),
+                MsTile(icon: Icons.folder_rounded, iconColor: _sky, title: tr('Папки чатов', 'Chat Folders'), value: '${ms.folders.length}', onTap: () => go(const FoldersScreen())),
               ],
             ),
             MsSection(
               children: [
+                MsTile(icon: Icons.notifications_rounded, iconColor: _red, title: tr('Уведомления', 'Notifications'), onTap: () => go(const NotificationsScreen())),
+                MsTile(icon: Icons.lock_rounded, iconColor: _grey, title: tr('Конфиденциальность', 'Privacy and Security'), onTap: () => go(const PrivacyScreen())),
+                MsTile(icon: Icons.storage_rounded, iconColor: _green, title: tr('Данные и память', 'Data and Storage'), onTap: () => go(const AdvancedScreen())),
                 MsTile(
-                  icon: Icons.notifications_rounded,
-                  iconColor: const Color(0xFFE53935),
-                  title: tr('Уведомления и звуки', 'Notifications and Sounds'),
-                  onTap: () => go(const NotificationsScreen()),
-                ),
-                MsTile(
-                  icon: Icons.lock_rounded,
-                  iconColor: const Color(0xFF8E8E93),
-                  title: tr('Конфиденциальность', 'Privacy and Security'),
-                  onTap: () => go(const PrivacyScreen()),
-                ),
-                MsTile(
-                  icon: Icons.chat_bubble_rounded,
-                  iconColor: const Color(0xFF4FAE4E),
-                  title: tr('Настройки чатов', 'Chat Settings'),
+                  key: const ValueKey('settings-appearance'),
+                  icon: Icons.palette_rounded,
+                  iconColor: _cyan,
+                  title: tr('Оформление', 'Appearance'),
+                  value: accentName(MsSettings.instance.accent),
                   onTap: () => go(const ChatSettingsScreen()),
                 ),
-                MsTile(
-                  icon: Icons.folder_rounded,
-                  iconColor: tgBlue,
-                  title: tr('Папки с чатами', 'Chat Folders'),
-                  value: '${ms.folders.length}',
-                  onTap: () => go(const FoldersScreen()),
-                ),
-                MsTile(
-                  icon: Icons.tune_rounded,
-                  iconColor: const Color(0xFF8C64D8),
-                  title: tr('Продвинутые настройки', 'Advanced'),
-                  onTap: () => go(const AdvancedScreen()),
-                ),
-                MsTile(
-                  icon: Icons.headset_mic_rounded,
-                  iconColor: const Color(0xFF21A5A8),
-                  title: tr('Звук и камера', 'Speakers and Camera'),
-                  onTap: () => go(const SpeakersScreen()),
-                ),
-                MsTile(
-                  icon: Icons.battery_charging_full_rounded,
-                  iconColor: const Color(0xFFF08A3C),
-                  title: tr('Батарея и анимация', 'Battery and Animations'),
-                  onTap: () => go(const BatteryScreen()),
-                ),
+              ],
+            ),
+            MsSection(
+              children: [
                 MsTile(
                   icon: Icons.language_rounded,
                   iconColor: const Color(0xFF8C64D8),
@@ -134,16 +123,21 @@ class SettingsTab extends StatelessWidget {
                   value: MsSettings.instance.language == 'en' ? 'English' : 'Русский',
                   onTap: () => go(const LanguageScreen()),
                 ),
+                MsTile(icon: Icons.headset_mic_rounded, iconColor: const Color(0xFF21A5A8), title: tr('Звук и камера', 'Speakers and Camera'), onTap: () => go(const SpeakersScreen())),
+                MsTile(icon: Icons.battery_charging_full_rounded, iconColor: _orange, title: tr('Батарея и анимация', 'Battery and Animations'), onTap: () => go(const BatteryScreen())),
+                MsTile(
+                  icon: Icons.person_rounded,
+                  iconColor: const Color(0xFFE53935),
+                  title: tr('Мой аккаунт', 'My Account'),
+                  subtitle: tr('Имя, фото, рамка, цвет, виджеты', 'Name, photo, frame, color, widgets'),
+                  onTap: () => go(const ProfileEditScreen()),
+                ),
               ],
             ),
             MsSection(
               children: [
-                MsTile(
-                  icon: Icons.help_rounded,
-                  iconColor: const Color(0xFFF08A3C),
-                  title: tr('Возможности REMsg', 'REMsg Features'),
-                  onTap: () => go(const FeaturesScreen()),
-                ),
+                MsTile(icon: Icons.help_rounded, iconColor: _orange, title: tr('Возможности REMsg', 'REMsg Features'), onTap: () => go(const FeaturesScreen())),
+                MsTile(key: const ValueKey('settings-about'), icon: Icons.info_rounded, iconColor: _blue, title: tr('О REMsg', 'About REMsg'), value: tr('Версия ${AppConfig.version}', 'Version ${AppConfig.version}'), onTap: () => _about(context)),
               ],
             ),
             MsSection(
@@ -151,37 +145,217 @@ class SettingsTab extends StatelessWidget {
                 MsTile(
                   key: const ValueKey('remsg-sign-out'),
                   icon: Icons.logout_rounded,
-                  iconColor: const Color(0xFFE53935),
+                  iconColor: const Color(0xFFFF3B30),
                   title: tr('Выйти из аккаунта', 'Sign out'),
-                  onTap: () async {
-                    final ok = await showDialog<bool>(
-                      context: context,
-                      builder: (c) => AlertDialog(
-                        title: Text(tr('Выйти из REMsg?', 'Sign out of REMsg?')),
-                        actions: [
-                          TextButton(onPressed: () => Navigator.pop(c, false), child: Text(tr('Отмена', 'Cancel'))),
-                          TextButton(onPressed: () => Navigator.pop(c, true), child: Text(tr('Выйти', 'Sign out'))),
-                        ],
-                      ),
-                    );
-                    if (ok == true) await Supabase.instance.client.auth.signOut();
-                  },
+                  onTap: () => confirmSignOut(context),
                 ),
               ],
             ),
             Padding(
               padding: const EdgeInsets.all(16),
-              child: Text(
-                'REMsg 1.0 beta',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: p.muted, fontSize: 13),
-              ),
+              child: Text('REMsg ${AppConfig.version} · Liquid Glass', textAlign: TextAlign.center, style: TextStyle(color: p.muted, fontSize: 13)),
             ),
           ],
         ),
       ),
     );
   }
+
+  static Future<void> _changePhoto(BuildContext context) async {
+    final ms = context.msRead;
+    final me = ms.me;
+    if (me == null) return;
+    final jpeg = await pickAvatar(context);
+    if (jpeg == null) return;
+    try {
+      final url = await ms.uploadImage(jpeg);
+      await ms.updateProfile(me.copyWith(avatarUrl: url, source: 'custom'));
+      if (context.mounted) context.msToast(tr('Фото профиля обновлено', 'Profile photo updated'), icon: Icons.check_circle_rounded);
+    } catch (e) {
+      if (context.mounted) context.msToast(errorText(e));
+    }
+  }
+
+  static void _about(BuildContext context) {
+    final p = context.pal;
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (s) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(24, 0, 24, 20),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            SlideFadeIn(
+              child: Container(
+                width: 84,
+                height: 84,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(24),
+                  gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color.lerp(p.accent, Colors.white, .25)!, p.accent]),
+                  boxShadow: [BoxShadow(color: p.accent.withValues(alpha: .4), blurRadius: 20, offset: const Offset(0, 8))],
+                ),
+                child: Icon(Icons.chat_bubble_rounded, color: p.onAccent, size: 40),
+              ),
+            ),
+            const SizedBox(height: 14),
+            Text('REMsg', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: p.ink)),
+            Text(tr('Версия ${AppConfig.version}', 'Version ${AppConfig.version}'), style: TextStyle(color: p.muted, fontSize: 15)),
+            const SizedBox(height: 10),
+            Text(AppConfig.tagline, textAlign: TextAlign.center, style: TextStyle(color: p.ink, fontSize: 15)),
+            const SizedBox(height: 4),
+            Text(tr('Новый дизайн Liquid Glass: стеклянные панели, обои и плавные анимации.', 'New Liquid Glass design: glass bars, wallpapers and smooth animations.'), textAlign: TextAlign.center, style: TextStyle(color: p.muted, fontSize: 13.5)),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  static void _search(BuildContext context) {
+    showModalBottomSheet<void>(context: context, showDragHandle: true, isScrollControlled: true, builder: (_) => const _SettingsSearch());
+  }
+}
+
+class _SettingsSearch extends StatefulWidget {
+  const _SettingsSearch();
+  @override
+  State<_SettingsSearch> createState() => _SettingsSearchState();
+}
+
+class _SettingsSearchState extends State<_SettingsSearch> {
+  final _q = TextEditingController();
+  @override
+  void dispose() {
+    _q.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final q = _q.text.trim().toLowerCase();
+    final list = SettingsTab.entries().where((e) => q.isEmpty || e.$3.toLowerCase().contains(q)).toList();
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: SizedBox(
+        height: MediaQuery.sizeOf(context).height * .7,
+        child: Column(children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+            child: GlassSearchField(controller: _q, hint: tr('Поиск настроек', 'Search settings'), onChanged: (_) => setState(() {})),
+          ),
+          Expanded(
+            child: ListView(children: [
+              MsSection(children: [
+                for (final e in list)
+                  MsTile(
+                    icon: e.$1,
+                    iconColor: e.$2,
+                    title: e.$3,
+                    onTap: () {
+                      Navigator.pop(context);
+                      Navigator.of(context).push(msRoute(e.$4()));
+                    },
+                  ),
+              ]),
+            ]),
+          ),
+        ]),
+      ),
+    );
+  }
+}
+
+/// Шапка профиля в настройках: баннер цвета профиля с узором, большой аватар, стеклянные кнопки.
+/// Стекло поверх цветного баннера: полупрозрачное белое, белые иконки.
+const _bannerGlass = Color(0x33FFFFFF);
+
+class _ProfileHero extends StatelessWidget {
+  const _ProfileHero({required this.me, required this.onEdit, required this.onOpen, required this.onSearch});
+  final MsUser me;
+  final VoidCallback onEdit, onOpen, onSearch;
+  @override
+  Widget build(BuildContext context) {
+    final top = MediaQuery.paddingOf(context).top;
+    return TweenAnimationBuilder<Color?>(
+      tween: ColorTween(end: hexColor(me.accent)),
+      duration: const Duration(milliseconds: 450),
+      curve: Curves.easeOutCubic,
+      builder: (context, col, _) => ProfileCover(
+        accent: col ?? hexColor(me.accent),
+        style: 'pattern',
+        height: top + 268,
+        child: Stack(children: [
+          Positioned(
+            top: top + 6,
+            left: 12,
+            right: 12,
+            child: Row(children: [
+              GlassIconButton(
+                key: const ValueKey('settings-share'),
+                icon: Icons.qr_code_2_rounded,
+                tooltip: tr('Поделиться профилем', 'Share profile'),
+                color: Colors.white,
+                glassFill: _bannerGlass,
+                onTap: () {
+                  Clipboard.setData(ClipboardData(text: '@${me.username}'));
+                  context.msToast(tr('@${me.username} скопирован — отправьте его друзьям', '@${me.username} copied — share it with friends'), icon: Icons.ios_share_rounded);
+                },
+              ),
+              const Spacer(),
+              GlassIconButton(key: const ValueKey('settings-search'), icon: Icons.search_rounded, tooltip: tr('Поиск', 'Search'), color: Colors.white, glassFill: _bannerGlass, onTap: onSearch),
+              const SizedBox(width: 8),
+              GlassPillButton(key: const ValueKey('settings-edit'), label: tr('Изм.', 'Edit'), color: Colors.white, glassFill: _bannerGlass, onTap: onEdit),
+            ]),
+          ),
+          Positioned(
+            left: 16,
+            right: 16,
+            bottom: 22,
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Hero(
+                tag: 'me-avatar',
+                child: PressScale(
+                  onTap: onOpen,
+                  child: Container(
+                    padding: const EdgeInsets.all(3),
+                    decoration: BoxDecoration(shape: BoxShape.circle, color: Colors.white.withValues(alpha: .22), boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: .25), blurRadius: 18, offset: const Offset(0, 6))]),
+                    child: MsAvatar.user(me, size: 96, showFrame: true),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              NameLine(name: me.name, verified: me.verified, emoji: me.emojiStatus, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: Colors.white)),
+              const SizedBox(height: 2),
+              Text('@${me.username}', style: TextStyle(color: Colors.white.withValues(alpha: .85), fontSize: 15.5, fontWeight: FontWeight.w600)),
+            ]),
+          ),
+        ]),
+      ),
+    );
+  }
+}
+
+/// Строка «быстрого действия»: контурная иконка и текст цвета акцента.
+class _QuickAction extends StatelessWidget {
+  const _QuickAction({super.key, required this.icon, required this.title, required this.color, required this.onTap});
+  final IconData icon;
+  final String title;
+  final Color color;
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) => InkWell(
+        onTap: onTap,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 50),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: Row(children: [
+              SizedBox(width: 30, child: Icon(icon, color: color, size: 24)),
+              const SizedBox(width: 14),
+              Expanded(child: Text(title, style: TextStyle(color: color, fontSize: 16, fontWeight: FontWeight.w600))),
+            ]),
+          ),
+        ),
+      );
 }
 
 /// Базовый каркас экрана настроек.
@@ -194,8 +368,11 @@ class _Page extends StatelessWidget {
     listenable: MsSettings.instance,
     builder: (context, _) => Scaffold(
       backgroundColor: context.pal.groupedBg,
-      appBar: AppBar(title: Text(title)),
-      body: ListView(padding: const EdgeInsets.only(bottom: 40), children: children),
+      extendBodyBehindAppBar: true,
+      appBar: GlassAppBar(title: title),
+      body: Builder(
+        builder: (context) => ListView(padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top, bottom: 40), children: children),
+      ),
     ),
   );
 }
@@ -367,97 +544,91 @@ class PrivacyScreen extends StatelessWidget {
   }
 }
 
+/// «Оформление»: тема, цвет акцента, цвет профиля, обои, размер текста — с живым превью.
 class ChatSettingsScreen extends StatelessWidget {
   const ChatSettingsScreen({super.key});
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
     final s = _s;
+    final ms = context.ms;
+    final me = ms.me;
     return _Page(
-      title: tr('Настройки чатов', 'Chat Settings'),
+      title: tr('Оформление', 'Appearance'),
       children: [
-        // живое превью
-        SizedBox(
-          height: 210,
-          child: ChatWallpaper(
-            spec: s.wallpaper,
-            dim: s.wallpaperDim,
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  _PreviewBubble(text: tr('Доброе утро! 👋', 'Good morning! 👋'), out: false),
-                  _PreviewBubble(text: tr('Привет! Как тебе новые обои? 😍', 'Hey! How do you like the new wallpaper? 😍'), out: true),
-                  _PreviewBubble(text: tr('Огонь 🔥', 'Fire 🔥'), out: false),
-                ],
+        // живое превью: обои + пузыри + стеклянный композер
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
+          child: ClipRRect(
+            key: const ValueKey('appearance-preview'),
+            borderRadius: BorderRadius.circular(26),
+            child: SizedBox(
+              height: 250,
+              child: ChatWallpaper(
+                spec: s.wallpaper,
+                dim: s.wallpaperDim,
+                scrim: true,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 14, 14, 10),
+                  child: Column(
+                    children: [
+                      _PreviewBubble(text: tr('Доброе утро! 👋', 'Good morning! 👋'), out: false),
+                      _PreviewBubble(text: tr('Привет! Как тебе новое стекло? 😍', 'Hey! How do you like the new glass? 😍'), out: true),
+                      _PreviewBubble(text: tr('Огонь 🔥', 'Fire 🔥'), out: false),
+                      const Spacer(),
+                      Row(children: [
+                        const GlassIconButton(icon: Icons.attach_file_rounded, size: 38),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: GlassBox(
+                            radius: 19,
+                            height: 38,
+                            padding: const EdgeInsets.symmetric(horizontal: 14),
+                            child: Align(alignment: Alignment.centerLeft, child: Text(tr('Сообщение', 'Message'), style: TextStyle(color: p.muted, fontSize: 15))),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        GlassIconButton(icon: Icons.arrow_upward_rounded, size: 38, filled: p.accent),
+                      ]),
+                    ],
+                  ),
+                ),
               ),
             ),
           ),
         ),
         MsSection(
-          title: tr('Размер текста', 'Text size'),
-          children: [
-            Row(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.only(left: 16),
-                  child: Text('A', style: TextStyle(fontSize: 13, color: p.muted)),
-                ),
-                Expanded(
-                  child: Slider(
-                    min: 12,
-                    max: 24,
-                    divisions: 12,
-                    value: s.textSize,
-                    label: s.textSize.round().toString(),
-                    onChanged: (v) => s.update((x) => x.textSize = v),
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.only(right: 16),
-                  child: Text('A', style: TextStyle(fontSize: 22, color: p.muted)),
-                ),
-              ],
-            ),
-          ],
-        ),
-        MsSection(
-          title: tr('Углы пузырей', 'Message corners'),
-          children: [Slider(min: 4, max: 22, divisions: 9, value: s.bubbleRadius, onChanged: (v) => s.update((x) => x.bubbleRadius = v))],
-        ),
-        MsSection(
           title: tr('Тема', 'Theme'),
           children: [
             Padding(
-              padding: const EdgeInsets.all(12),
+              padding: const EdgeInsets.all(10),
               child: Row(
                 children: [
                   for (final (id, label, icon) in [
                     ('light', tr('Светлая', 'Day'), Icons.light_mode_rounded),
                     ('dark', tr('Тёмная', 'Night'), Icons.dark_mode_rounded),
-                    ('system', tr('Системная', 'System'), Icons.brightness_auto_rounded),
+                    ('system', tr('Авто', 'Auto'), Icons.brightness_auto_rounded),
                   ])
                     Expanded(
-                      child: GestureDetector(
+                      child: PressScale(
+                        key: ValueKey('theme-$id'),
+                        scale: .94,
                         onTap: () => s.update((x) => x.theme = id),
-                        child: Container(
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 280),
+                          curve: Curves.easeOutCubic,
                           margin: const EdgeInsets.symmetric(horizontal: 4),
-                          padding: const EdgeInsets.symmetric(vertical: 10),
+                          padding: const EdgeInsets.symmetric(vertical: 12),
                           decoration: BoxDecoration(
-                            color: s.theme == id ? p.accent.withValues(alpha: .13) : p.raised,
-                            borderRadius: BorderRadius.circular(12),
+                            color: s.theme == id ? p.accent.withValues(alpha: .16) : p.raised,
+                            borderRadius: BorderRadius.circular(18),
                             border: Border.all(color: s.theme == id ? p.accent : Colors.transparent, width: 2),
                           ),
                           child: Column(
                             children: [
                               Icon(icon, color: s.theme == id ? p.accent : p.muted),
                               const SizedBox(height: 4),
-                              Text(
-                                label,
-                                textAlign: TextAlign.center,
-                                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: p.ink),
-                              ),
+                              Text(label, textAlign: TextAlign.center, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: p.ink)),
                             ],
                           ),
                         ),
@@ -470,25 +641,37 @@ class ChatSettingsScreen extends StatelessWidget {
         ),
         MsSection(
           title: tr('Цвет акцента', 'Accent color'),
+          footer: tr('Цвет исходящих сообщений, кнопок и активных вкладок.', 'Used for outgoing bubbles, buttons and active tabs.'),
           children: [
-            Padding(
-              padding: const EdgeInsets.all(12),
-              child: Wrap(
-                spacing: 10,
-                runSpacing: 10,
+            SizedBox(
+              height: 96,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
                 children: [
                   for (final c in accentPresets)
-                    GestureDetector(
+                    PressScale(
+                      key: ValueKey('accent-$c'),
                       onTap: () => s.update((x) => x.accent = c),
-                      child: Container(
-                        width: 40,
-                        height: 40,
-                        decoration: BoxDecoration(
-                          color: hexColor(c),
-                          shape: BoxShape.circle,
-                          border: Border.all(color: c == s.accent ? p.ink : Colors.transparent, width: 2.5),
-                        ),
-                        child: c == s.accent ? const Icon(Icons.check_rounded, color: Colors.white) : null,
+                      child: SizedBox(
+                        width: 66,
+                        child: Column(children: [
+                          AnimatedContainer(
+                            duration: const Duration(milliseconds: 280),
+                            curve: Curves.easeOutBack,
+                            width: c == s.accent ? 46 : 40,
+                            height: c == s.accent ? 46 : 40,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color.lerp(hexColor(c), Colors.white, .2)!, hexColor(c)]),
+                              border: Border.all(color: c == s.accent ? p.ink : Colors.transparent, width: 2.5),
+                              boxShadow: c == s.accent ? [BoxShadow(color: hexColor(c).withValues(alpha: .45), blurRadius: 12, offset: const Offset(0, 4))] : null,
+                            ),
+                            child: c == s.accent ? Icon(Icons.check_rounded, color: hexColor(c).computeLuminance() > .3 ? const Color(0xFF1B1416) : Colors.white, size: 22) : null,
+                          ),
+                          const Spacer(),
+                          Text(accentName(c), maxLines: 1, style: TextStyle(fontSize: 11.5, fontWeight: c == s.accent ? FontWeight.w800 : FontWeight.w600, color: c == s.accent ? p.ink : p.muted)),
+                        ]),
                       ),
                     ),
                 ],
@@ -496,16 +679,98 @@ class ChatSettingsScreen extends StatelessWidget {
             ),
           ],
         ),
+        if (me != null)
+          MsSection(
+            title: tr('Профиль', 'Profile'),
+            children: [
+              MsTile(
+                key: const ValueKey('appearance-profile-color'),
+                icon: Icons.palette_rounded,
+                iconColor: hexColor(me.accent),
+                title: tr('Цвет профиля', 'Profile color'),
+                trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                  ColorSwatches(colors: [hexColor(me.accent), for (final c in profileColorPresets.where((c) => c.toUpperCase() != me.accent.toUpperCase()).take(2)) hexColor(c)]),
+                  Icon(Icons.chevron_right_rounded, color: p.muted.withValues(alpha: .55), size: 22),
+                ]),
+                onTap: () async {
+                  final c = await showProfileColorPicker(context, user: me);
+                  if (c == null || !context.mounted) return;
+                  try {
+                    await context.msRead.updateProfile(me.copyWith(accent: c, avatarColor: me.avatarUrl == null ? c : null));
+                  } catch (e) {
+                    if (context.mounted) context.msToast(errorText(e));
+                  }
+                },
+              ),
+            ],
+          ),
         MsSection(
+          title: tr('Обои', 'Wallpaper'),
           children: [
+            SizedBox(
+              height: 150,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.all(12),
+                children: [
+                  for (final w in wallpaperPresets.take(8))
+                    PressScale(
+                      key: ValueKey('wall-${w.id}'),
+                      onTap: () => s.update((x) => x.wallpaper = w.id),
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 250),
+                        width: 76,
+                        margin: const EdgeInsets.only(right: 8),
+                        decoration: BoxDecoration(borderRadius: BorderRadius.circular(16), border: Border.all(color: s.wallpaper == w.id ? p.accent : Colors.transparent, width: 3)),
+                        clipBehavior: Clip.antiAlias,
+                        child: Stack(fit: StackFit.expand, children: [
+                          ChatWallpaper(spec: w.id),
+                          Align(
+                            alignment: Alignment.bottomCenter,
+                            child: Container(
+                              width: double.infinity,
+                              color: Colors.black26,
+                              padding: const EdgeInsets.all(3),
+                              child: Text(w.title, textAlign: TextAlign.center, maxLines: 1, style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w700)),
+                            ),
+                          ),
+                        ]),
+                      ),
+                    ),
+                ],
+              ),
+            ),
             MsTile(
               icon: Icons.wallpaper_rounded,
-              iconColor: const Color(0xFF21A5A8),
-              title: tr('Обои для чатов', 'Chat wallpaper'),
+              iconColor: const Color(0xFF30B0C7),
+              title: tr('Все обои и свои фото', 'All wallpapers and photos'),
               onTap: () => Navigator.of(context).push(msRoute(const WallpaperScreen())),
             ),
-            MsSwitchTile(title: tr('Большие эмодзи', 'Large emoji'), value: s.largeEmoji, onChanged: (v) => s.update((x) => x.largeEmoji = v)),
-            MsSwitchTile(title: tr('Отправка по Enter', 'Send with Enter'), value: s.sendByEnter, onChanged: (v) => s.update((x) => x.sendByEnter = v)),
+          ],
+        ),
+        MsSection(
+          title: tr('Размер текста', 'Text size'),
+          children: [
+            Row(
+              children: [
+                Padding(padding: const EdgeInsets.only(left: 16), child: Text('A', style: TextStyle(fontSize: 13, color: p.muted))),
+                Expanded(
+                  child: Slider(min: 12, max: 24, divisions: 12, value: s.textSize, label: s.textSize.round().toString(), onChanged: (v) => s.update((x) => x.textSize = v)),
+                ),
+                Padding(padding: const EdgeInsets.only(right: 16), child: Text('A', style: TextStyle(fontSize: 22, color: p.muted))),
+              ],
+            ),
+          ],
+        ),
+        MsSection(
+          title: tr('Углы пузырей', 'Message corners'),
+          children: [Slider(min: 6, max: 24, divisions: 9, value: s.bubbleRadius.clamp(6, 24), onChanged: (v) => s.update((x) => x.bubbleRadius = v))],
+        ),
+        MsSection(
+          children: [
+            MsSwitchTile(icon: Icons.emoji_emotions_rounded, iconColor: const Color(0xFFFF9500), title: tr('Большие эмодзи', 'Large emoji'), value: s.largeEmoji, onChanged: (v) => s.update((x) => x.largeEmoji = v)),
+            MsSwitchTile(icon: Icons.keyboard_return_rounded, iconColor: const Color(0xFF8E8E93), title: tr('Отправка по Enter', 'Send with Enter'), value: s.sendByEnter, onChanged: (v) => s.update((x) => x.sendByEnter = v)),
+            MsSwitchTile(icon: Icons.animation_rounded, iconColor: const Color(0xFFAF52DE), title: tr('Анимации интерфейса', 'Interface animations'), value: s.animations, onChanged: (v) => s.update((x) => x.animations = v)),
           ],
         ),
       ],
@@ -525,23 +790,17 @@ class _PreviewBubble extends StatelessWidget {
       alignment: out ? Alignment.centerRight : Alignment.centerLeft,
       child: Container(
         margin: const EdgeInsets.symmetric(vertical: 3),
-        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         decoration: BoxDecoration(
           color: out ? p.bubbleOut : p.bubbleIn,
-          borderRadius: BorderRadius.only(
-            topLeft: r,
-            topRight: r,
-            bottomLeft: out ? r : Radius.circular(_s.bubbleRadius * .3),
-            bottomRight: out ? Radius.circular(_s.bubbleRadius * .3) : r,
-          ),
+          border: !out && p.dark ? Border.all(color: Colors.white.withValues(alpha: .07)) : null,
+          borderRadius: BorderRadius.only(topLeft: r, topRight: r, bottomLeft: out ? r : const Radius.circular(5), bottomRight: out ? const Radius.circular(5) : r),
+          boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: .12), blurRadius: 6, offset: const Offset(0, 2))],
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(
-              text,
-              style: TextStyle(fontSize: _s.textSize, color: out ? p.outInk : p.inInk),
-            ),
+            Flexible(child: Text(text, style: TextStyle(fontSize: _s.textSize, color: out ? p.outInk : p.inInk))),
             const SizedBox(width: 8),
             Text('12:30', style: TextStyle(fontSize: 12, color: out ? p.outMeta : p.inMeta)),
             if (out) ...[const SizedBox(width: 3), Icon(Icons.done_all_rounded, size: 16, color: p.outMeta)],
@@ -570,7 +829,7 @@ class WallpaperScreen extends StatelessWidget {
       onTap: () => set(spec),
       child: Container(
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(18),
           border: Border.all(color: current == spec ? p.accent : Colors.transparent, width: 3),
         ),
         clipBehavior: Clip.antiAlias,
@@ -772,17 +1031,9 @@ class _FolderEditScreenState extends State<FolderEditScreen> {
     );
     return Scaffold(
       backgroundColor: p.groupedBg,
-      appBar: AppBar(
-        title: Text(widget.folder == null ? tr('Новая папка', 'New folder') : tr('Папка', 'Folder')),
-        actions: [
-          TextButton(
-            onPressed: _save,
-            child: Text(
-              tr('Готово', 'Done'),
-              style: TextStyle(color: p.accent, fontWeight: FontWeight.w800),
-            ),
-          ),
-        ],
+      appBar: GlassAppBar(
+        title: widget.folder == null ? tr('Новая папка', 'New folder') : tr('Папка', 'Folder'),
+        actions: [GlassIconButton(key: const ValueKey('folder-save'), icon: Icons.check_rounded, filled: p.accent, tooltip: tr('Готово', 'Done'), onTap: _save)],
       ),
       body: ListView(
         children: [

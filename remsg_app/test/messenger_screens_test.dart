@@ -29,6 +29,7 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     themeMode.value = dark ? ThemeMode.dark : ThemeMode.light;
     MsSettings.instance.resetForTest();
+    if (dark) MsSettings.instance.theme = 'dark';
     settings?.call(MsSettings.instance);
     final be = DemoBackend(onboarded: onboarded);
     final ms = MsController(be);
@@ -101,6 +102,15 @@ void main() {
         await t.pump(const Duration(milliseconds: 300));
       }));
   testWidgets('m25 channel info (@mih)', (t) => shot(t, 'm25_channel_info_verify', const ChatInfoScreen(chatId: 'news')));
+  // REMsg 1.1.0 — Liquid Glass в тёмной теме
+  testWidgets('m26 settings dark', (t) => shot(t, 'm26_settings_dark', const MessengerShell(initialTab: 3), dark: true));
+  testWidgets('m27 direct dark', (t) => shot(t, 'm27_chat_direct_dark', const ChatScreen(chatId: 'd-anya'), dark: true));
+  testWidgets('m28 appearance dark', (t) => shot(t, 'm28_appearance_dark', const ChatSettingsScreen(), dark: true));
+  testWidgets('m29 profile edit dark', (t) => shot(t, 'm29_profile_edit_dark', const ProfileEditScreen(), dark: true));
+  testWidgets('m30 pinned message dark', (t) => shot(t, 'm30_pinned_dark', const ChatScreen(chatId: 'd-anya'), dark: true, settings: (s) {
+        s.wallpaper = 'midnight';
+        s.pinnedMessages['d-anya'] = {'id': 'x', 'text': 'Встречаемся в 19:00 у кинотеатра 🍿', 'author': 'Аня'};
+      }));
   testWidgets('m23 ios chats', (t) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     try {

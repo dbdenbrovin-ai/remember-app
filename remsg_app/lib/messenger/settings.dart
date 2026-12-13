@@ -11,10 +11,12 @@ class MsSettings extends ChangeNotifier {
 
   // оформление
   String theme = 'system'; // system | light | dark
-  String accent = '#3390EC';
+  String accent = '#E497A3';
   double textSize = 16;
-  double bubbleRadius = 17;
-  String wallpaper = 'tg';
+  double bubbleRadius = 18;
+  String wallpaper = 'sakura';
+  /// Закреплённые сообщения (локально на устройстве): chatId → {id, text, author}.
+  Map<String, Map<String, String>> pinnedMessages = {};
   Map<String, String> chatWallpapers = {};
   double wallpaperDim = 0.0;
   bool wallpaperMotion = false;
@@ -58,7 +60,14 @@ class MsSettings extends ChangeNotifier {
     _ => app,
   };
 
+  /// Версия оформления: 2 — Liquid Glass (REMsg 1.1.0).
+  static const designVersion = 2;
+
+  Map<String, String>? pinnedFor(String chatId) => pinnedMessages[chatId];
+
   Map<String, dynamic> toJson() => {
+    'design': designVersion,
+    'pinnedMessages': pinnedMessages,
     'theme': theme,
     'accent': accent,
     'textSize': textSize,
@@ -132,6 +141,17 @@ class MsSettings extends ChangeNotifier {
     translateChatOff = sl('translateChatOff', translateChatOff);
     doNotTranslate = sl('doNotTranslate', [language]);
     translateEmail = v('translateEmail', translateEmail);
+    pinnedMessages = {
+      for (final e in (j['pinnedMessages'] as Map? ?? const {}).entries)
+        if (e.value is Map) e.key.toString(): {for (final x in (e.value as Map).entries) x.key.toString(): x.value.toString()},
+    };
+    // Первый запуск 1.1.0: включаем новое оформление Liquid Glass (роза + сакура).
+    final design = (j['design'] as num?)?.toInt() ?? 1;
+    if (design < designVersion && j.isNotEmpty) {
+      accent = '#E497A3';
+      if (wallpaper == 'tg') wallpaper = 'sakura';
+      if (bubbleRadius < 18) bubbleRadius = 18;
+    }
   }
 
   Future<void> load() async {
@@ -162,6 +182,7 @@ class MsSettings extends ChangeNotifier {
   void resetForTest() {
     _apply(MsSettings._().toJson());
     chatWallpapers = {};
+    pinnedMessages = {};
     translateChatOn = [];
     translateChatOff = [];
     doNotTranslate = [language];

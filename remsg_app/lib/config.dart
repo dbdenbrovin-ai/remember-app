@@ -7,5 +7,6 @@ class AppConfig {
       defaultValue: 'sb_publishable_hA0hQZpR3vFKoXqSIhcasw_b6o1szkS');
   static const appName = 'REMsg';
   static const tagline = 'Быстро. Просто. По делу.';
-  // Версия приложения задаётся в pubspec.yaml
+  // Версия приложения задаётся в pubspec.yaml; здесь — для экрана «О REMsg».
+  static const version = '1.1.0';
 }

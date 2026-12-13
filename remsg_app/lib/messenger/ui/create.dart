@@ -37,7 +37,7 @@ class _NewMessageScreenState extends State<NewMessageScreen> {
     final list = _found ?? friends;
     return Scaffold(
       backgroundColor: p.bg,
-      appBar: AppBar(title: Text(tr('Новое сообщение', 'New message'))),
+      appBar: GlassAppBar(title: tr('Новое сообщение', 'New message')),
       body: ListView(children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
@@ -142,7 +142,7 @@ class _CreateChatScreenState extends State<CreateChatScreen> {
     if (_step == 0 && !_channel) {
       return Scaffold(
         backgroundColor: p.bg,
-        appBar: AppBar(title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        appBar: GlassAppBar(titleWidget: Column(mainAxisSize: MainAxisSize.min, children: [
           Text(title),
           Text(tr('${_selected.length} выбрано', '${_selected.length} selected'), style: TextStyle(fontSize: 13, color: p.muted, fontWeight: FontWeight.w500)),
         ])),
@@ -174,8 +174,15 @@ class _CreateChatScreenState extends State<CreateChatScreen> {
     }
     return Scaffold(
       backgroundColor: p.groupedBg,
-      appBar: AppBar(title: Text(title), actions: [
-        TextButton(onPressed: _busy ? null : _create, child: _busy ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : Text(tr('Создать', 'Create'), style: TextStyle(fontWeight: FontWeight.w800, color: p.accent))),
+      appBar: GlassAppBar(title: title, actions: [
+        GlassIconButton(
+          key: const ValueKey('create-submit'),
+          filled: p.accent,
+          tooltip: tr('Создать', 'Create'),
+          icon: Icons.check_rounded,
+          onTap: _busy ? null : _create,
+          child: _busy ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: p.onAccent)) : null,
+        ),
       ]),
       body: ListView(padding: const EdgeInsets.only(bottom: 40), children: [
         Container(

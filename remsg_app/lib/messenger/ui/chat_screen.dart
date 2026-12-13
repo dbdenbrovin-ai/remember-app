@@ -1,5 +1,6 @@
 // Экран чата: пузыри как в Telegram, посты канала с реакциями и комментариями, обои, композер.
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -141,7 +142,7 @@ class _ChatScreenState extends State<ChatScreen> {
     final c = ms.chats[widget.chatId];
     if (c == null) {
       return Scaffold(
-        appBar: AppBar(),
+        appBar: const GlassAppBar(),
         body: Center(
           child: Text(tr('Чат недоступен', 'Chat unavailable'), style: TextStyle(color: p.muted)),
         ),
@@ -159,6 +160,15 @@ class _ChatScreenState extends State<ChatScreen> {
       });
     }
 
+    final top = MediaQuery.paddingOf(context).top;
+    final pinned = _root == null ? s.pinnedFor(c.id) : null;
+    final headerH = top + GlassTopBar.height + (pinned != null ? 56 : 0) + (trOn ? 44 : 0);
+    final keyIndex = <Key, int>{};
+    for (var i = 0; i < items.length; i++) {
+      final k = items[i].key;
+      if (k != null) keyIndex[k] = items.length - 1 - i;
+    }
+
     return ListenableBuilder(
       listenable: Listenable.merge([MsTranslate.instance, MsSettings.instance]),
       builder: (context, _) => PopScope(
@@ -167,64 +177,105 @@ class _ChatScreenState extends State<ChatScreen> {
           if (!didPop && _emojiOpen) setState(() => _emojiOpen = false);
         },
         child: Scaffold(
-        backgroundColor: p.bg,
-        appBar: _header(c, ms, p),
-        body: ChatWallpaper(
-          spec: s.wallpaperFor(widget.chatId),
-          dim: s.wallpaperDim,
-          child: Column(
-            children: [
-              if (trOn) _TranslateBar(chatId: c.id),
-              Expanded(
-                child: Stack(
-                  children: [
-                    if (!loaded)
-                      Center(child: CircularProgressIndicator(color: p.accent))
-                    else if (msgs.isEmpty && !isThread)
-                      _EmptyChat(chat: c)
-                    else
-                      ListView.builder(
-                        controller: _scroll,
-                        reverse: true,
-                        padding: const EdgeInsets.fromLTRB(0, 8, 0, 8),
-                        itemCount: items.length + (isThread ? 1 : 0),
-                        itemBuilder: (context, i) {
-                          if (isThread && i == items.length) return _ThreadRootCard(root: widget.threadRoot!, chat: c);
-                          return items[items.length - 1 - i];
-                        },
-                      ),
-                    if (_showDown)
+          backgroundColor: p.bg,
+          body: ChatWallpaper(
+            spec: s.wallpaperFor(widget.chatId),
+            dim: s.wallpaperDim,
+            scrim: true,
+            child: Column(
+              children: [
+                Expanded(
+                  child: Stack(
+                    children: [
+                      if (!loaded)
+                        Center(child: CircularProgressIndicator(color: p.accent))
+                      else if (msgs.isEmpty && !isThread)
+                        Padding(padding: EdgeInsets.only(top: headerH), child: _EmptyChat(chat: c))
+                      else
+                        // сообщения прокручиваются ПОД матовой стеклянной шапкой
+                        BackdropGroup(
+                          child: ListView.builder(
+                            controller: _scroll,
+                            reverse: true,
+                            padding: EdgeInsets.fromLTRB(0, headerH + 4, 0, 8),
+                            itemCount: items.length + (isThread ? 1 : 0),
+                            findChildIndexCallback: (k) => keyIndex[k],
+                            itemBuilder: (context, i) {
+                              if (isThread && i == items.length) return _ThreadRootCard(root: widget.threadRoot!, chat: c);
+                              return items[items.length - 1 - i];
+                            },
+                          ),
+                        ),
                       Positioned(
-                        right: 12,
+                        top: 0,
+                        left: 0,
+                        right: 0,
+                        child: Column(mainAxisSize: MainAxisSize.min, children: [
+                          _glassHeader(c, ms, p),
+                          if (pinned != null) _PinnedBar(pin: pinned, onTap: () => _jumpTo(pinned['id']!), onClose: () => _unpin(c.id)),
+                          if (trOn) Padding(padding: const EdgeInsets.fromLTRB(12, 0, 12, 0), child: ClipRRect(borderRadius: BorderRadius.circular(18), child: _TranslateBar(chatId: c.id))),
+                        ]),
+                      ),
+                      Positioned(
+                        right: 14,
                         bottom: 12,
-                        child: GestureDetector(
-                          onTap: () => _scroll.animateTo(0, duration: const Duration(milliseconds: 300), curve: Curves.easeOut),
-                          child: Container(
-                            width: 46,
-                            height: 46,
-                            decoration: BoxDecoration(
-                              color: p.panel,
-                              shape: BoxShape.circle,
-                              boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: .15), blurRadius: 8)],
-                            ),
-                            child: Icon(Icons.keyboard_arrow_down_rounded, color: p.muted, size: 30),
+                        child: AnimatedScale(
+                          scale: _showDown ? 1 : 0,
+                          duration: const Duration(milliseconds: 280),
+                          curve: _showDown ? Curves.easeOutBack : Curves.easeIn,
+                          child: GlassIconButton(
+                            icon: Icons.keyboard_arrow_down_rounded,
+                            tooltip: tr('Вниз', 'Down'),
+                            onTap: () => _scroll.animateTo(0, duration: const Duration(milliseconds: 380), curve: Curves.easeOutCubic),
                           ),
                         ),
                       ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-              if (canWrite) _composer(c, p) else _ChannelBar(chat: c),
-            ],
+                if (canWrite) _composer(c, p) else _ChannelBar(chat: c),
+              ],
+            ),
           ),
         ),
-      ),
       ),
     );
   }
 
-  PreferredSizeWidget _header(MsChat c, MsController ms, MsPalette p) {
-    final ios = Theme.of(context).platform == TargetPlatform.iOS;
+  final _pinKey = GlobalKey();
+  String? _flashId;
+
+  void _unpin(String chatId) => MsSettings.instance.update((x) => x.pinnedMessages.remove(chatId));
+
+  void _pin(MsMessage m) {
+    final author = m.senderId == _ms.uid ? tr('Вы', 'You') : (_ms.user(m.senderId)?.name ?? '');
+    MsSettings.instance.update((x) => x.pinnedMessages[widget.chatId] = {'id': m.id, 'text': m.preview(), 'author': author});
+    context.msToast(tr('Сообщение закреплено', 'Message pinned'), icon: Icons.push_pin_rounded);
+  }
+
+  /// Тап по закрепу: прокрутить к сообщению и подсветить его.
+  Future<void> _jumpTo(String id) async {
+    final msgs = _ms.messagesFor(widget.chatId, _root);
+    final idx = msgs.indexWhere((m) => m.id == id);
+    if (idx < 0 || !_scroll.hasClients) {
+      context.msToast(tr('Сообщение не загружено', 'Message is not loaded'), icon: Icons.push_pin_outlined);
+      return;
+    }
+    setState(() => _flashId = id);
+    final ctx = _pinKey.currentContext;
+    if (ctx == null) {
+      final guess = (msgs.length - 1 - idx) * 64.0;
+      await _scroll.animateTo(guess.clamp(0, _scroll.position.maxScrollExtent), duration: const Duration(milliseconds: 420), curve: Curves.easeOutCubic);
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    final ctx2 = _pinKey.currentContext;
+    if (ctx2 != null && ctx2.mounted) await Scrollable.ensureVisible(ctx2, alignment: .5, duration: const Duration(milliseconds: 380), curve: Curves.easeOutCubic);
+    await Future<void>.delayed(const Duration(milliseconds: 1200));
+    if (mounted) setState(() => _flashId = null);
+  }
+
+  /// Плавающая стеклянная шапка: ‹ назад, капсула с именем и статусом, аватар (меню).
+  Widget _glassHeader(MsChat c, MsController ms, MsPalette p) {
     final peer = ms.peerOf(c);
     final typing = ms.typingIn(c.id);
     String sub;
@@ -240,94 +291,87 @@ class _ChatScreenState extends State<ChatScreen> {
     } else if (c.kind == ChatKind.direct) {
       sub = presence(peer);
       accentSub = peer?.online ?? false;
+    } else if (c.kind == ChatKind.channel) {
+      sub = '${tr('канал', 'channel')} · ${membersLabel(c)}';
     } else {
       sub = membersLabel(c);
     }
     final title = _root != null ? tr('Комментарии', 'Comments') : ms.titleOf(c);
-    return AppBar(
-      backgroundColor: p.panel,
-      titleSpacing: 0,
-      leading: IconButton(
-        icon: Icon(ios ? Icons.arrow_back_ios_new_rounded : Icons.arrow_back_rounded, size: ios ? 21 : 24),
-        onPressed: () => Navigator.maybePop(context),
+    final menuItems = <PopupMenuEntry<String>>[
+      PopupMenuItem(value: 'info', child: _MenuRow(Icons.info_outline_rounded, c.kind == ChatKind.direct ? tr('Профиль', 'Profile') : tr('Информация', 'Info'))),
+      if (c.kind == ChatKind.direct && !c.isSaved) PopupMenuItem(value: 'call', child: _MenuRow(Icons.call_outlined, tr('Позвонить', 'Call'))),
+      PopupMenuItem(value: 'mute', child: _MenuRow(c.muted ? Icons.volume_up_outlined : Icons.volume_off_outlined, c.muted ? tr('Включить звук', 'Unmute') : tr('Без звука', 'Mute'))),
+      PopupMenuItem(value: 'pin', child: _MenuRow(Icons.push_pin_outlined, c.pinned ? tr('Открепить чат', 'Unpin chat') : tr('Закрепить чат', 'Pin chat'))),
+      PopupMenuItem(value: 'tr', child: _MenuRow(Icons.translate_rounded, MsTranslate.instance.isChatOn(c.id) ? tr('Отменить перевод чата', 'Stop translating') : tr('Переводить чат', 'Translate chat'))),
+      PopupMenuItem(value: 'wall', child: _MenuRow(Icons.wallpaper_rounded, tr('Обои чата', 'Chat wallpaper'))),
+    ];
+    Future<void> onMenu(String v) async {
+      switch (v) {
+        case 'mute':
+          await ms.setMuted(c, !c.muted);
+        case 'wall':
+          if (mounted) Navigator.of(context).push(msRoute(WallpaperScreen(chatId: c.id)));
+        case 'info':
+          _openInfo(c);
+        case 'call':
+          context.msToast(tr('Звонки появятся в следующих версиях', 'Calls are coming soon'), icon: Icons.call_rounded);
+        case 'pin':
+          await ms.setPinned(c, !c.pinned);
+        case 'tr':
+          await MsTranslate.instance.setChatOn(c.id, !MsTranslate.instance.isChatOn(c.id));
+      }
+    }
+
+    return GlassTopBar(
+      leading: GlassIconButton(
+        key: const ValueKey('chat-back'),
+        icon: Icons.arrow_back_ios_new_rounded,
+        tooltip: tr('Назад', 'Back'),
+        onTap: () => Navigator.maybePop(context),
       ),
-      centerTitle: false,
-      title: InkWell(
+      center: PressScale(
+        scale: .95,
         onTap: _root == null ? () => _openInfo(c) : null,
-        child: Row(
-          children: [
-            if (_root == null) ...[ChatAvatar(c, size: 40, showOnline: false), const SizedBox(width: 10)],
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  NameLine(
-                    name: title,
-                    verified: _root == null && (((peer?.verified ?? false) && !c.isSaved) || c.isVerified),
-                    emoji: _root == null ? peer?.emojiStatus : null,
-                    muted: c.muted,
-                    style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800, color: p.ink),
-                  ),
-                  const SizedBox(height: 1),
-                  Text(
-                    sub,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500, color: accentSub ? p.online : p.muted),
-                  ),
-                ],
+        child: GlassBox(
+          radius: 22,
+          height: 46,
+          padding: const EdgeInsets.symmetric(horizontal: 18),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              NameLine(
+                name: title,
+                verified: _root == null && (((peer?.verified ?? false) && !c.isSaved) || c.isVerified),
+                emoji: _root == null ? peer?.emojiStatus : null,
+                muted: c.muted,
+                style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800, color: p.ink, height: 1.15),
               ),
-            ),
-          ],
-        ),
-      ),
-      actions: [
-        if (c.kind == ChatKind.direct && !c.isSaved && _root == null)
-          IconButton(
-            icon: const Icon(Icons.call_outlined),
-            onPressed: () => context.msToast(tr('Звонки появятся в следующих версиях', 'Calls are coming soon'), icon: Icons.call_rounded),
-          ),
-        if (_root == null)
-          PopupMenuButton<String>(
-            icon: const Icon(Icons.more_vert_rounded),
-            onSelected: (v) async {
-              switch (v) {
-                case 'mute':
-                  await ms.setMuted(c, !c.muted);
-                case 'wall':
-                  if (mounted) Navigator.of(context).push(msRoute(WallpaperScreen(chatId: c.id)));
-                case 'info':
-                  _openInfo(c);
-                case 'pin':
-                  await ms.setPinned(c, !c.pinned);
-                case 'tr':
-                  await MsTranslate.instance.setChatOn(c.id, !MsTranslate.instance.isChatOn(c.id));
-              }
-            },
-            itemBuilder: (_) => [
-              PopupMenuItem(
-                value: 'info',
-                child: _MenuRow(Icons.info_outline_rounded, c.kind == ChatKind.direct ? tr('Профиль', 'Profile') : tr('Информация', 'Info')),
-              ),
-              PopupMenuItem(
-                value: 'mute',
-                child: _MenuRow(
-                  c.muted ? Icons.volume_up_outlined : Icons.volume_off_outlined,
-                  c.muted ? tr('Включить звук', 'Unmute') : tr('Без звука', 'Mute'),
+              AnimatedSwitcher(
+                duration: const Duration(milliseconds: 220),
+                child: Text(
+                  sub,
+                  key: ValueKey(sub),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, height: 1.15, color: accentSub ? p.online : p.muted),
                 ),
               ),
-              PopupMenuItem(value: 'pin', child: _MenuRow(Icons.push_pin_outlined, c.pinned ? tr('Открепить', 'Unpin') : tr('Закрепить', 'Pin'))),
-              PopupMenuItem(
-                value: 'tr',
-                child: _MenuRow(
-                  Icons.translate_rounded,
-                  MsTranslate.instance.isChatOn(c.id) ? tr('Отменить перевод чата', 'Stop translating') : tr('Переводить чат', 'Translate chat'),
-                ),
-              ),
-              PopupMenuItem(value: 'wall', child: _MenuRow(Icons.wallpaper_rounded, tr('Обои чата', 'Chat wallpaper'))),
             ],
           ),
+        ),
+      ),
+      trailing: [
+        if (_root == null)
+          PopupMenuButton<String>(
+            tooltip: tr('Меню', 'Menu'),
+            offset: const Offset(0, 54),
+            onSelected: onMenu,
+            itemBuilder: (_) => menuItems,
+            child: GlassBox(circle: true, width: 46, height: 46, padding: const EdgeInsets.all(2), child: ChatAvatar(c, size: 40, showOnline: false, hero: true)),
+          )
+        else
+          const SizedBox(width: 46),
       ],
     );
   }
@@ -363,12 +407,14 @@ class _ChatScreenState extends State<ChatScreen> {
       out.add(
         MsSafeItem(
           key: ValueKey(m.clientId ?? m.id),
-          child: MessageBubble(
+          child: _wrapFresh(m, MessageBubble(
             message: m,
             chat: c,
             firstInGroup: !same(prev),
             lastInGroup: !same(next),
             inThread: _root != null,
+            highlight: _flashId == m.id,
+            onPin: _root == null ? () => _pin(m) : null,
             onReply: () {
               setState(() {
                 _replyTo = m;
@@ -384,82 +430,127 @@ class _ChatScreenState extends State<ChatScreen> {
               });
               _focus.requestFocus();
             },
-          ),
+          )),
         ),
       );
     }
     return out;
   }
 
+  final DateTime _openedAt = DateTime.now();
+
+  /// Новые сообщения въезжают с пружиной; закреплённое получает ключ для прокрутки.
+  Widget _wrapFresh(MsMessage m, Widget child) {
+    final out = m.senderId == _ms.uid;
+    final pin = _root == null ? MsSettings.instance.pinnedFor(widget.chatId) : null;
+    final pinId = pin?['id'];
+    var w = child;
+    if (pinId != null && pinId == m.id) w = KeyedSubtree(key: _pinKey, child: w);
+    final fresh = m.createdAt.isAfter(_openedAt) || m.state == SendState.pending;
+    return SlideFadeIn(
+      enabled: fresh,
+      offset: Offset(out ? .12 : -.12, .5),
+      scaleFrom: .88,
+      alignment: out ? Alignment.bottomRight : Alignment.bottomLeft,
+      child: w,
+    );
+  }
+
+  /// Плавающий стеклянный композер: скрепка · капсула ввода с кнопкой эмодзи · микрофон ⇄ отправка.
   Widget _composer(MsChat c, MsPalette p) {
     final s = MsSettings.instance;
     final hasText = _text.text.trim().isNotEmpty;
     final banner = _editing ?? _replyTo;
-    return Container(
-      color: p.panel,
-      child: SafeArea(
-        top: false,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (banner != null)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 8, 4, 0),
-                child: Row(
-                  children: [
-                    Icon(_editing != null ? Icons.edit_rounded : Icons.reply_rounded, color: p.accent),
-                    const SizedBox(width: 10),
-                    Container(width: 2, height: 34, color: p.accent),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+    return SafeArea(
+      top: false,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          AnimatedSize(
+            duration: const Duration(milliseconds: 260),
+            curve: Curves.easeOutCubic,
+            child: banner == null
+                ? const SizedBox(width: double.infinity)
+                : Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 4, 12, 2),
+                    child: GlassBox(
+                      radius: 22,
+                      padding: const EdgeInsets.fromLTRB(14, 6, 2, 6),
+                      child: Row(
                         children: [
-                          Text(
-                            _editing != null ? tr('Редактирование', 'Editing') : (_ms.user(banner.senderId)?.name ?? ''),
-                            style: TextStyle(color: p.accent, fontWeight: FontWeight.w800, fontSize: 14),
+                          Icon(_editing != null ? Icons.edit_rounded : Icons.reply_rounded, color: p.accent, size: 22),
+                          const SizedBox(width: 10),
+                          Container(width: 3, height: 34, decoration: BoxDecoration(color: p.accent, borderRadius: BorderRadius.circular(2))),
+                          const SizedBox(width: 9),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  _editing != null ? tr('Редактирование', 'Editing') : (_ms.user(banner.senderId)?.name ?? ''),
+                                  style: TextStyle(color: p.accent, fontWeight: FontWeight.w800, fontSize: 14),
+                                ),
+                                Text(banner.preview(), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: p.ink, fontSize: 14)),
+                              ],
+                            ),
                           ),
-                          Text(
-                            banner.preview(),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(color: p.ink, fontSize: 14),
+                          IconButton(
+                            icon: Icon(Icons.close_rounded, color: p.muted),
+                            onPressed: () => setState(() {
+                              if (_editing != null) _text.clear();
+                              _editing = null;
+                              _replyTo = null;
+                            }),
                           ),
                         ],
                       ),
                     ),
-                    IconButton(
-                      icon: Icon(Icons.close_rounded, color: p.muted),
-                      onPressed: () => setState(() {
-                        if (_editing != null) _text.clear();
-                        _editing = null;
-                        _replyTo = null;
-                      }),
-                    ),
-                  ],
-                ),
-              ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(4, 6, 6, 6),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  IconButton(
-                    icon: Icon(Icons.attach_file_rounded, color: p.muted, size: 26),
-                    tooltip: tr('Фото', 'Photo'),
-                    onPressed: _attach,
                   ),
-                  Expanded(
-                    child: Container(
-                      constraints: const BoxConstraints(minHeight: 40),
-                      decoration: BoxDecoration(
-                        color: p.dark ? const Color(0xFF242F3D) : Colors.white,
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(color: p.separator),
-                      ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(10, 6, 10, 8),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                GlassIconButton(key: const ValueKey('attach'), icon: Icons.attach_file_rounded, size: 46, tooltip: tr('Фото', 'Photo'), onTap: _attach),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: GlassBox(
+                    radius: 23,
+                    padding: const EdgeInsets.only(left: 16, right: 2),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 46),
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _text,
+                              focusNode: _focus,
+                              onTap: () {
+                                if (_emojiOpen) setState(() => _emojiOpen = false);
+                              },
+                              minLines: 1,
+                              maxLines: 6,
+                              textCapitalization: TextCapitalization.sentences,
+                              textInputAction: s.sendByEnter ? TextInputAction.send : TextInputAction.newline,
+                              onSubmitted: s.sendByEnter ? (_) => _send() : null,
+                              onChanged: (_) => _ms.userTyping(c.id),
+                              style: TextStyle(fontSize: s.textSize, color: p.ink),
+                              decoration: InputDecoration(
+                                filled: false,
+                                isDense: true,
+                                hintText: _root != null
+                                    ? tr('Комментарий', 'Comment')
+                                    : (c.kind == ChatKind.channel ? tr('Публикация', 'Broadcast') : tr('Сообщение', 'Message')),
+                                hintStyle: TextStyle(color: p.muted, fontSize: s.textSize),
+                                border: InputBorder.none,
+                                enabledBorder: InputBorder.none,
+                                focusedBorder: InputBorder.none,
+                                contentPadding: const EdgeInsets.fromLTRB(0, 13, 4, 13),
+                              ),
+                            ),
+                          ),
                           IconButton(
                             key: const ValueKey('emoji-toggle'),
                             tooltip: _emojiOpen ? tr('Клавиатура', 'Keyboard') : tr('Эмодзи', 'Emoji'),
@@ -467,63 +558,112 @@ class _ChatScreenState extends State<ChatScreen> {
                             icon: Icon(_emojiOpen ? Icons.keyboard_alt_outlined : Icons.emoji_emotions_outlined, color: _emojiOpen ? p.accent : p.muted),
                             onPressed: _toggleEmoji,
                           ),
-                          Expanded(
-                            child: TextField(
-                        controller: _text,
-                        focusNode: _focus,
-                        onTap: () {
-                          if (_emojiOpen) setState(() => _emojiOpen = false);
-                        },
-                        minLines: 1,
-                        maxLines: 6,
-                        textCapitalization: TextCapitalization.sentences,
-                        textInputAction: s.sendByEnter ? TextInputAction.send : TextInputAction.newline,
-                        onSubmitted: s.sendByEnter ? (_) => _send() : null,
-                        onChanged: (_) => _ms.userTyping(c.id),
-                        style: TextStyle(fontSize: s.textSize, color: p.ink),
-                        decoration: InputDecoration(
-                          filled: false,
-                          hintText: _root != null
-                              ? tr('Комментарий', 'Comment')
-                              : (c.kind == ChatKind.channel ? tr('Публикация', 'Broadcast') : tr('Сообщение', 'Message')),
-                          border: InputBorder.none,
-                          enabledBorder: InputBorder.none,
-                          focusedBorder: InputBorder.none,
-                          contentPadding: const EdgeInsets.fromLTRB(2, 9, 14, 9),
-                        ),
-                      ),
-                          ),
                         ],
                       ),
                     ),
                   ),
-                  const SizedBox(width: 4),
-                  AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 160),
-                    transitionBuilder: (w, a) => ScaleTransition(scale: a, child: w),
-                    child: hasText
-                        ? IconButton.filled(
-                            key: const ValueKey('send'),
-                            style: IconButton.styleFrom(backgroundColor: p.accent),
-                            icon: Icon(_editing != null ? Icons.check_rounded : Icons.arrow_upward_rounded, color: Colors.white),
-                            onPressed: _send,
-                          )
-                        : IconButton(
-                            key: const ValueKey('mic'),
-                            icon: Icon(Icons.mic_none_rounded, color: p.muted, size: 27),
-                            onPressed: () =>
-                                context.msToast(tr('Голосовые сообщения скоро появятся', 'Voice messages are coming soon'), icon: Icons.mic_rounded),
-                          ),
+                ),
+                const SizedBox(width: 8),
+                AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 280),
+                  switchInCurve: Curves.easeOutBack,
+                  switchOutCurve: Curves.easeIn,
+                  transitionBuilder: (w, a) => RotationTransition(
+                    turns: Tween<double>(begin: -.2, end: 0).animate(a),
+                    child: ScaleTransition(scale: a, child: w),
                   ),
-                ],
-              ),
+                  child: hasText
+                      ? GlassIconButton(
+                          key: const ValueKey('send'),
+                          size: 46,
+                          filled: p.accent,
+                          tooltip: tr('Отправить', 'Send'),
+                          icon: _editing != null ? Icons.check_rounded : Icons.arrow_upward_rounded,
+                          onTap: _send,
+                        )
+                      : GlassIconButton(
+                          key: const ValueKey('mic'),
+                          size: 46,
+                          icon: Icons.mic_none_rounded,
+                          tooltip: tr('Голосовое', 'Voice'),
+                          onTap: () => context.msToast(tr('Голосовые сообщения скоро появятся', 'Voice messages are coming soon'), icon: Icons.mic_rounded),
+                        ),
+                ),
+              ],
             ),
-            if (_emojiOpen) EmojiPanel(onEmoji: _insertEmoji, onBackspace: _emojiBackspace),
-          ],
+          ),
+          if (_emojiOpen)
+            ClipRRect(
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+              child: EmojiPanel(onEmoji: _insertEmoji, onBackspace: _emojiBackspace),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Плавающая стеклянная капсула закреплённого сообщения.
+class _PinnedBar extends StatelessWidget {
+  const _PinnedBar({required this.pin, required this.onTap, required this.onClose});
+  final Map<String, String> pin;
+  final VoidCallback onTap, onClose;
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+      child: SlideFadeIn(
+        offset: const Offset(0, -.3),
+        child: PressScale(
+          scale: .97,
+          onTap: onTap,
+          child: GlassBox(
+            key: const ValueKey('pinned-bar'),
+            radius: 22,
+            height: 48,
+            padding: const EdgeInsets.only(left: 12, right: 2),
+            child: Row(children: [
+              Container(width: 3, height: 30, decoration: BoxDecoration(color: p.accent, borderRadius: BorderRadius.circular(2))),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(tr('Закреплённое сообщение', 'Pinned message'), style: TextStyle(color: p.accent, fontWeight: FontWeight.w800, fontSize: 13, height: 1.2)),
+                  Text(pin['text'] ?? '', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: p.ink, fontSize: 14, height: 1.25)),
+                ]),
+              ),
+              IconButton(icon: Icon(Icons.close_rounded, color: p.muted, size: 20), tooltip: tr('Открепить', 'Unpin'), onPressed: onClose),
+            ]),
+          ),
         ),
       ),
     );
   }
+}
+
+/// Хвостик пузыря у последнего сообщения в группе.
+class _TailPainter extends CustomPainter {
+  _TailPainter(this.color, this.out);
+  final Color color;
+  final bool out;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width, h = size.height;
+    if (out) {
+      canvas.translate(w, 0);
+      canvas.scale(-1, 1);
+    }
+    final path = Path()
+      ..moveTo(w, 0)
+      ..lineTo(w, h)
+      ..lineTo(0, h)
+      ..quadraticBezierTo(w * .8, h * .78, w, h * .2)
+      ..close();
+    canvas.drawPath(path, Paint()..color = color);
+  }
+
+  @override
+  bool shouldRepaint(covariant _TailPainter old) => old.color != color || old.out != out;
 }
 
 class _MenuRow extends StatelessWidget {
@@ -549,10 +689,11 @@ class _ServiceChip extends StatelessWidget {
     return Center(
       child: Container(
         margin: const EdgeInsets.symmetric(vertical: 8),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
         decoration: BoxDecoration(
-          color: (p.dark ? Colors.black : const Color(0xFF6E8A5A)).withValues(alpha: p.dark ? .35 : .28),
-          borderRadius: BorderRadius.circular(12),
+          color: Colors.black.withValues(alpha: p.dark ? .38 : .22),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: Colors.white.withValues(alpha: .1)),
         ),
         child: Text(
           text,
@@ -569,9 +710,9 @@ class _UnreadDivider extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.pal;
     return Container(
-      margin: const EdgeInsets.symmetric(vertical: 8),
-      padding: const EdgeInsets.symmetric(vertical: 5),
-      color: p.panel.withValues(alpha: .85),
+      margin: const EdgeInsets.symmetric(vertical: 8, horizontal: 40),
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      decoration: BoxDecoration(color: p.panel.withValues(alpha: .8), borderRadius: BorderRadius.circular(16), border: Border.all(color: Colors.white.withValues(alpha: p.dark ? .08 : .6))),
       alignment: Alignment.center,
       child: Text(
         tr('Непрочитанные сообщения', 'Unread messages'),
@@ -593,7 +734,7 @@ class _EmptyChat extends StatelessWidget {
         child: Container(
           margin: const EdgeInsets.all(32),
           padding: const EdgeInsets.all(20),
-          decoration: BoxDecoration(color: Colors.black.withValues(alpha: .22), borderRadius: BorderRadius.circular(22)),
+          decoration: BoxDecoration(color: Colors.black.withValues(alpha: .28), borderRadius: BorderRadius.circular(28), border: Border.all(color: Colors.white.withValues(alpha: .14))),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -625,19 +766,25 @@ class _ChannelBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.pal;
     final ms = context.ms;
-    return Material(
-      color: p.panel,
-      child: SafeArea(
-        top: false,
-        child: InkWell(
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
+        child: PressScale(
+          scale: .96,
           onTap: () => ms.setMuted(chat, !chat.muted),
-          child: SizedBox(
-            height: 50,
+          child: GlassBox(
+            radius: 24,
+            height: 48,
             child: Center(
-              child: Text(
-                chat.muted ? tr('Включить звук', 'Unmute') : tr('Без звука', 'Mute'),
-                style: TextStyle(color: p.accent, fontSize: 16, fontWeight: FontWeight.w800),
-              ),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Icon(chat.muted ? Icons.volume_up_rounded : Icons.volume_off_rounded, color: p.accent, size: 20),
+                const SizedBox(width: 8),
+                Text(
+                  chat.muted ? tr('Включить звук', 'Unmute') : tr('Без звука', 'Mute'),
+                  style: TextStyle(color: p.accent, fontSize: 16, fontWeight: FontWeight.w800),
+                ),
+              ]),
             ),
           ),
         ),
@@ -671,11 +818,14 @@ class MessageBubble extends StatefulWidget {
     required this.onEdit,
     this.inThread = false,
     this.isRootPreview = false,
+    this.highlight = false,
+    this.onPin,
   });
   final MsMessage message;
   final MsChat chat;
-  final bool firstInGroup, lastInGroup, inThread, isRootPreview;
+  final bool firstInGroup, lastInGroup, inThread, isRootPreview, highlight;
   final VoidCallback onReply, onEdit;
+  final VoidCallback? onPin;
   @override
   State<MessageBubble> createState() => _MessageBubbleState();
 }
@@ -705,7 +855,7 @@ class _MessageBubbleState extends State<MessageBubble> {
     final big = s.largeEmoji && m.kind == 'text' && !m.isDeleted && isJumboEmoji(m.body);
     final state = ms.stateOf(m);
 
-    final timeRow = Row(
+    Widget timeRowOf(Color meta) => Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         if (post && m.views > 0) ...[
@@ -719,6 +869,7 @@ class _MessageBubbleState extends State<MessageBubble> {
         if (out) ...[const SizedBox(width: 3), SendTicks(state, color: meta, size: 16)],
       ],
     );
+    final timeRow = timeRowOf(meta);
 
     Widget content;
     if (m.isDeleted) {
@@ -744,25 +895,31 @@ class _MessageBubbleState extends State<MessageBubble> {
     final reply = m.replyToId == null ? null : ms.messagesFor(m.chatId, m.threadRootId).where((x) => x.id == m.replyToId).firstOrNull;
     final hasImage = m.isImage && !m.isDeleted;
 
-    Widget bubble = Container(
+    final imageOnly = hasImage && m.body.isEmpty;
+    final tail = widget.lastInGroup && !big && !post && !imageOnly;
+    final radius = BorderRadius.only(
+      topLeft: out || widget.firstInGroup ? r : small,
+      bottomLeft: out ? r : (tail ? Radius.zero : small),
+      topRight: !out || widget.firstInGroup ? r : small,
+      bottomRight: out ? (tail ? Radius.zero : small) : r,
+    );
+    // входящие в тёмной теме — матовое стекло поверх обоев
+    final glassIn = !out && p.dark && !big && !Glass.cheap;
+    final fill = widget.highlight ? Color.alphaBlend(p.accent.withValues(alpha: .38), bg) : bg;
+    final padded = !imageOnly || showName || reply != null || m.reactionList.isNotEmpty;
+
+    Widget bubble = AnimatedContainer(
+      duration: const Duration(milliseconds: 380),
       constraints: BoxConstraints(maxWidth: maxW),
       decoration: big
           ? null
           : BoxDecoration(
-              color: bg,
-              borderRadius: BorderRadius.only(
-                topLeft: out || widget.firstInGroup ? r : small,
-                bottomLeft: out ? r : (widget.lastInGroup ? small : small),
-                topRight: !out || widget.firstInGroup ? r : small,
-                bottomRight: out ? (widget.lastInGroup ? small : small) : r,
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: p.dark ? .18 : .07),
-                  blurRadius: 1.5,
-                  offset: const Offset(0, 1),
-                ),
-              ],
+              color: fill,
+              borderRadius: radius,
+              border: !out && p.dark ? Border.all(color: Colors.white.withValues(alpha: .07), width: .8) : null,
+              boxShadow: glassIn
+                  ? null
+                  : [BoxShadow(color: Colors.black.withValues(alpha: p.dark ? .22 : .07), blurRadius: 6, offset: const Offset(0, 2))],
             ),
       // Clip.antiAlias при decoration == null в релизе даёт ErrorWidget (серый ящик на весь список).
       clipBehavior: big ? Clip.none : Clip.antiAlias,
@@ -770,59 +927,92 @@ class _MessageBubbleState extends State<MessageBubble> {
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (hasImage) _BubbleImage(m, maxW: maxW),
-          Padding(
-            padding: big ? EdgeInsets.zero : EdgeInsets.fromLTRB(10, showName || reply != null ? 6 : (hasImage ? 6 : 6), 9, 6),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (showName)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 2),
-                    child: NameLine(
-                      name: post ? c.title : (sender?.name ?? '…'),
-                      verified: !post && (sender?.verified ?? false),
-                      style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800, color: post ? p.accent : peerColor(m.senderId)),
+          if (hasImage)
+            imageOnly
+                ? Stack(
+                    children: [
+                      _BubbleImage(m, maxW: maxW),
+                      // плавающая тёмная капсула со временем в углу фото
+                      Positioned(
+                        right: 8,
+                        bottom: 8,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(color: Colors.black.withValues(alpha: .45), borderRadius: BorderRadius.circular(12)),
+                          child: timeRowOf(Colors.white),
+                        ),
+                      ),
+                    ],
+                  )
+                : _BubbleImage(m, maxW: maxW),
+          if (padded)
+            Padding(
+              padding: big ? EdgeInsets.zero : const EdgeInsets.fromLTRB(12, 7, 10, 7),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (showName)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 2),
+                      child: NameLine(
+                        name: post ? c.title : (sender?.name ?? '…'),
+                        verified: !post && (sender?.verified ?? false),
+                        style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800, color: post ? p.accent : peerColor(m.senderId)),
+                      ),
                     ),
-                  ),
-                if (reply != null) _ReplyQuote(reply, out: out),
-                Stack(
-                  children: [
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [if (!(hasImage && m.body.isEmpty)) content, if (hasImage && m.body.isEmpty) const SizedBox(height: 14)],
+                  if (reply != null) _ReplyQuote(reply, out: out),
+                  if (!imageOnly)
+                    Stack(
+                      children: [
+                        content,
+                        Positioned(
+                          right: 0,
+                          bottom: 0,
+                          child: big
+                              ? Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                  decoration: BoxDecoration(color: Colors.black.withValues(alpha: .35), borderRadius: BorderRadius.circular(12)),
+                                  child: timeRowOf(Colors.white),
+                                )
+                              : timeRow,
+                        ),
+                      ],
                     ),
-                    Positioned(
-                      right: 0,
-                      bottom: 0,
-                      child: big
-                          ? Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                              decoration: BoxDecoration(color: Colors.black.withValues(alpha: .25), borderRadius: BorderRadius.circular(10)),
-                              child: DefaultTextStyle.merge(
-                                style: const TextStyle(color: Colors.white),
-                                child: timeRow,
-                              ),
-                            )
-                          : timeRow,
+                  if (!imageOnly) _TranslationFoot(message: m, ink: ink, meta: meta, size: s.textSize),
+                  if (m.reactionList.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6, bottom: 2),
+                      child: _Reactions(m, out: out),
                     ),
-                  ],
-                ),
-                _TranslationFoot(message: m, ink: ink, meta: meta, size: s.textSize),
-                if (m.reactionList.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 6, bottom: 2),
-                    child: _Reactions(m, out: out),
-                  ),
-              ],
+                ],
+              ),
             ),
-          ),
           if (post && !widget.inThread && c.commentsEnabled) _CommentsBar(m, chat: c),
         ],
       ),
     );
+
+    if (glassIn) {
+      bubble = ClipRRect(
+        borderRadius: radius,
+        child: BackdropFilter.grouped(filter: ui.ImageFilter.blur(sigmaX: 14, sigmaY: 14), child: bubble),
+      );
+    }
+    if (tail) {
+      bubble = Stack(
+        clipBehavior: Clip.none,
+        children: [
+          bubble,
+          Positioned(
+            bottom: 0,
+            left: out ? null : -7,
+            right: out ? -7 : null,
+            child: CustomPaint(size: const Size(7, 14), painter: _TailPainter(fill, out)),
+          ),
+        ],
+      );
+    }
 
     if (m.state == SendState.failed) {
       bubble = Row(
@@ -844,7 +1034,7 @@ class _MessageBubbleState extends State<MessageBubble> {
       children: [
         if (showAvatar)
           Padding(
-            padding: const EdgeInsets.only(right: 6),
+            padding: const EdgeInsets.only(right: 9),
             child: widget.lastInGroup
                 ? GestureDetector(
                     onTap: () => Navigator.of(context).push(msRoute(UserProfileScreen(userId: m.senderId))),
@@ -908,13 +1098,9 @@ class _MessageBubbleState extends State<MessageBubble> {
             mainAxisSize: MainAxisSize.min,
             children: [
               if (!m.isDeleted)
-                Container(
+                GlassBox(
+                  radius: 30,
                   padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: p.card,
-                    borderRadius: BorderRadius.circular(30),
-                    boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: .15), blurRadius: 12)],
-                  ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -932,7 +1118,7 @@ class _MessageBubbleState extends State<MessageBubble> {
               const SizedBox(height: 10),
               Material(
                 color: p.card,
-                borderRadius: BorderRadius.circular(16),
+                borderRadius: BorderRadius.circular(22),
                 clipBehavior: Clip.antiAlias,
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -941,6 +1127,12 @@ class _MessageBubbleState extends State<MessageBubble> {
                       ListTile(leading: const Icon(Icons.reply_rounded), title: Text(tr('Ответить', 'Reply')), onTap: () => Navigator.pop(s, 'reply')),
                     if (!m.isDeleted && m.body.isNotEmpty)
                       ListTile(leading: const Icon(Icons.copy_rounded), title: Text(tr('Копировать', 'Copy')), onTap: () => Navigator.pop(s, 'copy')),
+                    if (widget.onPin != null && !m.isDeleted && m.state != SendState.pending && m.state != SendState.failed)
+                      ListTile(
+                        leading: const Icon(Icons.push_pin_outlined),
+                        title: Text(MsSettings.instance.pinnedFor(widget.chat.id)?['id'] == m.id ? tr('Открепить', 'Unpin') : tr('Закрепить', 'Pin')),
+                        onTap: () => Navigator.pop(s, 'pin'),
+                      ),
                     if (!m.isDeleted && MsSettings.instance.showTranslateButton && shouldOfferTranslate(m.body))
                       ListTile(
                         leading: const Icon(Icons.translate_rounded),
@@ -980,6 +1172,12 @@ class _MessageBubbleState extends State<MessageBubble> {
         if (context.mounted) context.msToast(tr('Скопировано', 'Copied'), icon: Icons.copy_rounded);
       } else if (choice == 'translate') {
         await MsTranslate.instance.translateMessage(m);
+      } else if (choice == 'pin') {
+        if (MsSettings.instance.pinnedFor(widget.chat.id)?['id'] == m.id) {
+          await MsSettings.instance.update((x) => x.pinnedMessages.remove(widget.chat.id));
+        } else {
+          widget.onPin?.call();
+        }
       } else if (choice == 'edit') {
         widget.onEdit();
       } else if (choice == 'retry') {
@@ -1000,14 +1198,14 @@ class _ReplyQuote extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
-    final color = out ? p.outMeta : peerColor(m.senderId);
+    final color = out ? p.outInk : peerColor(m.senderId);
     return Container(
-      margin: const EdgeInsets.only(bottom: 4),
-      padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
+      margin: const EdgeInsets.only(bottom: 5),
+      padding: const EdgeInsets.fromLTRB(9, 5, 10, 5),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: .12),
-        borderRadius: BorderRadius.circular(6),
-        border: Border(left: BorderSide(color: color, width: 3)),
+        color: color.withValues(alpha: out ? .13 : .14),
+        borderRadius: BorderRadius.circular(10),
+        border: Border(left: BorderSide(color: color.withValues(alpha: out ? .75 : 1), width: 3)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

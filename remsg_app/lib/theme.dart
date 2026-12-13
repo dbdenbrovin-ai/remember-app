@@ -100,7 +100,8 @@ ThemeData buildTheme(Brightness b) {
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24))),
     pageTransitionsTheme: const PageTransitionsTheme(builders: {
-      TargetPlatform.android: FadeForwardsPageTransitionsBuilder(),
+      // iOS-подобный слайд со свайпом назад и на Android — как в современных мессенджерах
+      TargetPlatform.android: CupertinoPageTransitionsBuilder(),
       TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
     }),
     switchTheme: SwitchThemeData(

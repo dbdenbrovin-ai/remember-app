@@ -9,6 +9,9 @@ import '../controller.dart';
 import '../models.dart';
 import '../settings.dart';
 import '../theme.dart';
+import 'glass.dart';
+
+export 'glass.dart';
 
 /// Короткий перевод: `tr('Чаты', 'Chats')`.
 String tr(String ru, String en) => MsSettings.instance.language == 'en' ? en : ru;
@@ -30,8 +33,10 @@ extension MsCtx on BuildContext {
       ..showSnackBar(
         SnackBar(
           behavior: SnackBarBehavior.floating,
-          backgroundColor: p.dark ? const Color(0xFF2B3A4A) : const Color(0xEE2C2C2E),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          backgroundColor: p.dark ? const Color(0xF22A2527) : const Color(0xEE2C2C2E),
+          elevation: 0,
+          margin: const EdgeInsets.fromLTRB(16, 0, 16, 96),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22), side: BorderSide(color: Colors.white.withValues(alpha: .12))),
           content: Row(
             children: [
               Icon(icon, color: Colors.white, size: 20),
@@ -329,16 +334,30 @@ class _FramePainter extends CustomPainter {
 
 /// Аватар чата: собеседник, группа, канал или «Избранное».
 class ChatAvatar extends StatelessWidget {
-  const ChatAvatar(this.chat, {super.key, this.size = 54, this.showOnline = true});
+  const ChatAvatar(this.chat, {super.key, this.size = 54, this.showOnline = true, this.hero = false});
   final MsChat chat;
   final double size;
   final bool showOnline;
+
+  /// Hero-переход аватара из списка чатов в шапку чата.
+  final bool hero;
   @override
   Widget build(BuildContext context) {
     final ms = context.ms;
-    if (chat.isSaved) return MsAvatar(name: 'S', color: '#3390EC', icon: Icons.bookmark_rounded, size: size);
-    if (chat.kind == ChatKind.direct) return MsAvatar.user(ms.peerOf(chat), size: size, showOnline: showOnline);
-    return MsAvatar(name: chat.title, url: chat.avatarUrl, color: chat.avatarColor, size: size);
+    final Widget a;
+    if (chat.isSaved) {
+      a = MsAvatar(name: 'S', color: '#3390EC', icon: Icons.bookmark_rounded, size: size);
+    } else if (chat.kind == ChatKind.direct) {
+      a = MsAvatar.user(ms.peerOf(chat), size: size, showOnline: showOnline);
+    } else {
+      a = MsAvatar(name: chat.title, url: chat.avatarUrl, color: chat.avatarColor, size: size);
+    }
+    if (!hero) return a;
+    return Hero(
+      tag: 'chat-avatar-${chat.id}',
+      flightShuttleBuilder: (_, anim, _, _, to) => to.widget,
+      child: a,
+    );
   }
 }
 
@@ -369,7 +388,7 @@ class UnreadBadge extends StatelessWidget {
       alignment: Alignment.center,
       child: Text(
         count > 999 ? '${count ~/ 1000}K' : '$count',
-        style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w800, height: 1),
+        style: TextStyle(color: muted ? Colors.white : p.onAccent, fontSize: 12.5, fontWeight: FontWeight.w800, height: 1),
       ),
     );
   }
@@ -428,39 +447,43 @@ class MsSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
-    final ios = Theme.of(context).platform == TargetPlatform.iOS;
     final items = <Widget>[];
     for (var i = 0; i < children.length; i++) {
       items.add(children[i]);
-      if (i < children.length - 1) items.add(Divider(height: .5, thickness: .5, indent: 58, color: p.separator));
+      if (i < children.length - 1) items.add(Divider(height: .5, thickness: .5, indent: 58, endIndent: 0, color: p.separator));
     }
+    // Liquid Glass: всегда вставленные скруглённые карточки (радиус 24), как в iOS 26.
     return Padding(
-      padding: EdgeInsets.fromLTRB(ios ? 16 : 0, 6, ios ? 16 : 0, 8),
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (title != null)
             Padding(
-              padding: EdgeInsets.fromLTRB(ios ? 16 : 18, 10, 16, 6),
+              padding: const EdgeInsets.fromLTRB(18, 10, 16, 7),
               child: Text(
-                ios ? title!.toUpperCase() : title!,
-                style: TextStyle(
-                  fontSize: ios ? 13 : 14.5,
-                  fontWeight: ios ? FontWeight.w600 : FontWeight.w800,
-                  color: ios ? p.muted : p.accent,
-                  letterSpacing: ios ? .3 : 0,
-                ),
+                title!.toUpperCase(),
+                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: p.muted, letterSpacing: .4),
               ),
             ),
-          Material(
-            color: p.card,
-            borderRadius: BorderRadius.circular(ios ? 12 : 0),
-            clipBehavior: Clip.antiAlias,
-            child: Column(children: items),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(24),
+              boxShadow: p.dark ? null : [BoxShadow(color: Colors.black.withValues(alpha: .035), blurRadius: 10, offset: const Offset(0, 2))],
+            ),
+            child: Material(
+              color: p.card,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(24),
+                side: p.dark ? BorderSide(color: Colors.white.withValues(alpha: .05)) : BorderSide.none,
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: Column(children: items),
+            ),
           ),
           if (footer != null)
             Padding(
-              padding: EdgeInsets.fromLTRB(ios ? 16 : 18, 7, 16, 0),
+              padding: const EdgeInsets.fromLTRB(18, 7, 16, 0),
               child: Text(footer!, style: TextStyle(fontSize: 13, color: p.muted, height: 1.3)),
             ),
         ],
@@ -496,18 +519,13 @@ class MsTile extends StatelessWidget {
     return InkWell(
       onTap: onTap,
       child: ConstrainedBox(
-        constraints: BoxConstraints(minHeight: dense ? 44 : 50),
+        constraints: BoxConstraints(minHeight: dense ? 46 : 52),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
           child: Row(
             children: [
               if (icon != null) ...[
-                Container(
-                  width: 30,
-                  height: 30,
-                  decoration: BoxDecoration(color: iconColor ?? p.accent, borderRadius: BorderRadius.circular(8)),
-                  child: Icon(icon, color: Colors.white, size: 19),
-                ),
+                SquircleIcon(icon!, color: iconColor ?? p.accent),
                 const SizedBox(width: 14),
               ],
               Expanded(
@@ -537,7 +555,7 @@ class MsTile extends StatelessWidget {
               else if (onTap != null)
                 Padding(
                   padding: const EdgeInsets.only(left: 6),
-                  child: Icon(Icons.chevron_right_rounded, color: p.muted.withValues(alpha: .6)),
+                  child: Icon(Icons.chevron_right_rounded, color: p.muted.withValues(alpha: .55), size: 22),
                 ),
             ],
           ),

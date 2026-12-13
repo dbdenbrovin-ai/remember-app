@@ -39,6 +39,12 @@ jobs:
           X=$(ls -d /Applications/Xcode_[0-9]*.app 2>/dev/null | sort -V | tail -1)
           if [ -n "$X" ]; then sudo xcode-select -s "$X/Contents/Developer"; fi
           xcodebuild -version
+      - name: Read app version from pubspec.yaml
+        id: ver
+        run: |
+          V=$(grep -E '^version:' pubspec.yaml | head -1 | sed -E 's/^version:[[:space:]]*//; s/\+.*//' | tr -d '[:space:]')
+          echo "REMsg version: $V"
+          echo "version=$V" >> "$GITHUB_OUTPUT"
       - name: Resolve Flutter dependencies
         run: flutter pub get
       - name: Analyze
@@ -54,11 +60,12 @@ jobs:
           cp -R build/ios/iphoneos/Runner.app out/Payload/
           /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' out/Payload/Runner.app/Info.plist
           /usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' out/Payload/Runner.app/Info.plist
-          cd out && zip -qry REMsg-1.0.0-ios-unsigned.ipa Payload
-          ls -lh REMsg-1.0.0-ios-unsigned.ipa
+          IPA="REMsg-${{ steps.ver.outputs.version }}-ios-unsigned.ipa"
+          cd out && zip -qry "$IPA" Payload
+          ls -lh "$IPA"
       - uses: actions/upload-artifact@v4
         with:
-          name: REMsg-1.0.0-iOS-IPA-unsigned-${{ matrix.os }}
-          path: remsg_app/out/REMsg-1.0.0-ios-unsigned.ipa
+          name: REMsg-${{ steps.ver.outputs.version }}-iOS-IPA-unsigned-${{ matrix.os }}
+          path: remsg_app/out/REMsg-${{ steps.ver.outputs.version }}-ios-unsigned.ipa
           if-no-files-found: error
           retention-days: 30
